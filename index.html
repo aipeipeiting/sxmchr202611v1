@@ -174,7 +174,7 @@ table.mx td.pend{box-shadow:inset 0 0 0 2px #E2A33B}
 
 <script>
 /* ======== 設定：部署 Apps Script 後，把網址貼在這裡 ======== */
-var API_URL = '';
+var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
@@ -891,144 +891,13 @@ if (typeof module !== 'undefined') module.exports = Core;
 
 </script>
 <script>
-/* ===== 示範模式：沒有設定 API_URL 時，在瀏覽器裡模擬後端（資料不會儲存） ===== */
-var Demo = (function () {
-  'use strict';
-  var OFFICE = { lat: 25.0453, lng: 121.5158 };
-  var LOCS = { office: { lat: 25.04536, lng: 121.51592, acc: 18 }, near: { lat: 25.04462, lng: 121.51648, acc: 25 }, far: { lat: 24.9576, lng: 121.2252, acc: 30 } };
-  var st = { userId: '004', date: '', time: '', loc: 'office', device: '' };
-  var db, opts;
-
-  function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function taipeiNow() {
-    var s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }); // 2026-11-24 14:52:00
-    return { date: s.slice(0, 10), time: s.slice(11, 16) };
-  }
-  function makeDb() {
-    var settings = { '公司名稱': '仕新管理顧問', '公司緯度': String(OFFICE.lat), '公司經度': String(OFFICE.lng), '打卡範圍公尺': '100', '系統啟用日': '2026-11-02', '預設密碼': 'sxmc1234' };
-    var emps = [
-      { 員編: '001', 姓名: 'Andrew', 角色: 'manager', 需打卡: 'N', 在職: 'Y', 到職日: '' },
-      { 員編: '002', 姓名: 'Julia', 角色: 'manager', 需打卡: 'N', 在職: 'Y', 到職日: '' },
-      { 員編: '003', 姓名: 'Joanna', 角色: 'admin', 需打卡: 'Y', 在職: 'Y', 到職日: '2024-11-11' },
-      { 員編: '004', 姓名: 'Una', 角色: 'staff', 需打卡: 'Y', 在職: 'Y', 到職日: '2025-06-23' },
-      { 員編: '005', 姓名: 'Julie', 角色: 'staff', 需打卡: 'Y', 在職: 'Y', 到職日: '2026-07-01' }];
-    var hol = [['2026-12-25', '行憲紀念日'], ['2027-01-01', '元旦']].map(function (x) { return { 日期: x[0], 名稱: x[1] }; });
-    var att = [];
-    return { settings: function () { return settings; }, employees: function () { return emps; }, holidays: function () { return hol; },
-      att: function () { return att; }, saveAtt: function (r) { if (att.indexOf(r) < 0) att.push(r); }, log: function () {},
-      setSetting: function (k, v) { settings[k] = v; } };
-  }
-  function role(id) { var e = db.employees().filter(function (x) { return x['員編'] === id; })[0]; return e ? e['角色'] : 'staff'; }
-  function H(id, date, time, action, p) { return Core.handle(action, p || {}, { db: db, user: { id: id, role: role(id) }, clock: { date: date, min: Core.t2m(time) } }); }
-  function P(id, date, time, loc, ans) {
-    var L = LOCS[loc || 'office'], base = { lat: L.lat, lng: L.lng, acc: L.acc, device: 'desktop' };
-    var pv = H(id, date, time, 'preview', base);
-    return H(id, date, time, 'punch', Object.assign({}, base, { mode: pv.mode, ev: pv.ev, answers: ans || {} }));
-  }
-
-  function seed(today) {
-    db = makeDb();
-    var specials = {
-      '003': {
-        '2026-11-04': { fix: { kind: '全天公出', note: '台中公勝保險課程' } },
-        '2026-11-05': { i: ['10:42', { choice: 'comp', leaveEnd: '11:00', hours: 1.5, paperAck: true }], o: ['20:00', { choice: 'ot', reason: '公勝課程準備', paperAck: true }] },
-        '2026-11-06': { i: ['09:20', { remote: { type: '公出', note: '台達中壢' } }, 'far'], o: ['20:15', { choice: 'ot', reason: '台達中壢課程', paperAck: true, remote: { type: '公出', note: '台達中壢' } }, 'far'] },
-        '2026-11-19': { i: ['09:11'], o: ['16:30', { choice: 'comp', hours: 2, paperAck: true }] }
-      },
-      '004': {
-        '2026-11-05': { i: ['10:48', { choice: 'comp', leaveEnd: '11:00', hours: 1.5, paperAck: true }], o: ['19:16', { choice: 'stay' }] },
-        '2026-11-06': { i: ['09:24'], o: ['18:22', { choice: 'early', reason: '私人事務' }] },
-        '2026-11-16': { fix: { kind: '全天公出', note: '台達中壢' } },
-        '2026-11-18': { i: ['11:18', { choice: 'adjust', adjStart: '11:30', adjReason: '配合課程', adjNote: '晚上 PMP 班' }], o: ['20:35'] },
-        '2026-11-20': { i: ['09:45', { choice: 'late' }], o: ['18:30'] }
-      },
-      '005': {
-        '2026-11-05': { i: ['09:28'], o: ['19:59', { choice: 'ot', reason: '課程準備', paperAck: true }] },
-        '2026-11-06': { fix: { kind: '全天公出', note: '台達中壢' } },
-        '2026-11-16': { fix: { kind: '全天公出', note: '台達中壢' } },
-        '2026-11-18': { i: ['11:26', { choice: 'adjust', adjStart: '11:30', adjReason: '配合課程', adjNote: '晚上 PMP 班' }], o: ['20:35'] },
-        '2026-11-20': { i: ['09:26'], o: ['18:02', { choice: 'other', reason: '公司活動' }] },
-        '2026-11-12': { i: ['09:36', { choice: 'late' }], o: ['18:31'] }
-      }
-    };
-    var hol = {}; db.holidays().forEach(function (x) { hol[x['日期']] = 1; });
-    var y = Core.dAdd(today, -1), lastWork = null, d;
-    for (d = y; d >= '2026-11-02'; d = Core.dAdd(d, -1)) { var w = new Date(d + 'T00:00:00Z').getUTCDay(); if (w && w !== 6 && !hol[d]) { lastWork = d; break; } }
-    var base = { '003': 9, '004': 22, '005': 24 };
-    for (d = '2026-11-02'; d <= y; d = Core.dAdd(d, 1)) {
-      var wd = new Date(d + 'T00:00:00Z').getUTCDay();
-      if (!wd || wd === 6 || hol[d]) continue;
-      ['003', '004', '005'].forEach(function (id) {
-        var sp = (specials[id] || {})[d];
-        var di = +d.slice(8);
-        if (sp && sp.fix) { H(id, today, '09:00', 'fixMissing', Object.assign({ date: d }, sp.fix)); return; }
-        var inT = sp && sp.i ? sp.i[0] : '09:' + pad(base[id] + (di % 5) - 2);
-        P(id, d, inT, sp && sp.i ? sp.i[2] : 'office', sp && sp.i ? sp.i[1] : null);
-        if (id === '004' && d === lastWork) return;   // 示範：Una 最近一個工作日忘記打下班卡
-        var outT = sp && sp.o ? sp.o[0] : '18:3' + (di % 3);
-        P(id, d, outT, sp && sp.o ? sp.o[2] : 'office', sp && sp.o ? sp.o[1] : null);
-      });
-    }
-    // Andrew 測試打卡一次
-    if (lastWork) { P('001', lastWork, '09:15'); P('001', lastWork, '18:40'); }
-  }
-
-  function bar() {
-    var el = document.getElementById('demobar'); el.classList.remove('hidden');
-    var users = db.employees().map(function (e) { return '<option value="' + e['員編'] + '"' + (e['員編'] === st.userId ? ' selected' : '') + '>' + e['員編'] + ' ' + e['姓名'] + '（' + e['角色'] + '）</option>'; }).join('');
-    el.innerHTML = '<b>示範模式</b><span>資料不會儲存，可以隨意試按</span>' +
-      '<label>身分 <select id="dU">' + users + '</select></label>' +
-      '<label>模擬時間 <input type="date" id="dD" value="' + st.date + '"> <input type="time" id="dT" value="' + st.time + '"></label>' +
-      '<label>位置 <select id="dL"><option value="office">在公司（約 10 公尺）</option><option value="near">公司樓下附近（約 90 公尺）</option><option value="far">台達中壢（遠端）</option></select></label>' +
-      '<label>裝置 <select id="dV"><option value="desktop">電腦</option><option value="mobile">手機</option></select></label>' +
-      '<button id="dR" style="padding:4px 10px;border-radius:6px;border:1px solid #CDBB70;background:#fff;cursor:pointer">重設示範資料</button>';
-    document.getElementById('dL').value = st.loc; document.getElementById('dV').value = st.device;
-    function upd() {
-      st.userId = document.getElementById('dU').value; st.date = document.getElementById('dD').value || st.date;
-      st.time = document.getElementById('dT').value || st.time; st.loc = document.getElementById('dL').value; st.device = document.getElementById('dV').value;
-      api.device = st.device; opts.autoLogin('demo-' + st.userId); opts.onChange();
-    }
-    ['dU', 'dD', 'dT', 'dL', 'dV'].forEach(function (id) { document.getElementById(id).onchange = upd; });
-    document.getElementById('dR').onclick = function () { seed(st.date); opts.onChange(); };
-  }
-
-  var api = {
-    device: '',
-    init: function (o) {
-      opts = o;
-      var n = taipeiNow(); st.date = n.date; st.time = n.time;
-      st.device = /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
-      var q = location.search;
-      var mU = q.match(/[?&]u=(\d{3})/), mT = q.match(/[?&]t=(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/), mL = q.match(/[?&]loc=(\w+)/), mV = q.match(/[?&]dev=(\w+)/);
-      if (mU) st.userId = mU[1]; if (mT) { st.date = mT[1]; st.time = mT[2]; } if (mL) st.loc = mL[1]; if (mV) st.device = mV[1];
-      api.device = st.device;
-      seed(st.date); bar();
-      o.autoLogin('demo-' + st.userId);
-    },
-    location: function () { return LOCS[st.loc]; },
-    call: function (p) {
-      return new Promise(function (resolve) {
-        setTimeout(function () {
-          try {
-            if (p.action === 'login') return resolve({ token: 'demo-' + st.userId, mustChange: false });
-            if (p.action === 'changePassword') return resolve({ ok: true });
-            if (p.action === 'export') return resolve({ error: '示範模式無法匯出' });
-            var id = String(p.token || '').replace('demo-', '') || st.userId;
-            resolve(Core.handle(p.action, p, { db: db, user: { id: id, role: role(id) }, clock: { date: st.date, min: Core.t2m(st.time) } }));
-          } catch (e) { resolve({ error: e.userMessage || e.message }); }
-        }, 120);
-      });
-    }
-  };
-  return api;
-})();
-
+var Demo = null;
 </script>
 <script>
 /* ===== SXMC 小夥伴：前端 ===== */
 (function () {
   'use strict';
-  var DEMO = !API_URL || /[?&]demo=1/.test(location.search);
+  var DEMO = (typeof Demo !== 'undefined' && !!Demo) && (!API_URL || /[?&]demo=1/.test(location.search));
   var S = { token: null, boot: null, page: null, param: {}, loc: null, locErr: null, mobile: false };
   var $app = document.getElementById('app');
   var PAPER_TEXT = '我了解此項目需完成紙本申請（若未完成，請儘快申請）';
@@ -1859,6 +1728,7 @@ var Demo = (function () {
 
   /* ---------- 啟動 ---------- */
   function start() {
+    if (!DEMO && !API_URL) { $app.innerHTML = '<div class="login"><div class="card"><h1>SXMC 小夥伴</h1><div class="note bad">尚未設定後端網址（API_URL），請聯絡管理者。</div></div></div>'; return; }
     if (DEMO) Demo.init({ onChange: function () { S.page = S.page || 'home'; empCache = null; if (S.token) reboot(); else renderLogin(); }, autoLogin: function (t) { S.token = t; } });
     if (!DEMO) S.token = ls('sxmc_token');
     if (S.token) reboot(); else renderLogin();
