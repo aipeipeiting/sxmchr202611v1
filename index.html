@@ -184,18 +184,25 @@ var Core = (function () {
   var LEAVE_TYPES = ['特休', '事假', '病假', '公假', '婚假', '喪假', '產假／陪產假', '生理假', '家庭照顧假', '其他'];
   var ADJUST_REASONS = ['配合課程', '配合客戶', '公司活動', '其他'];
   var REMOTE_TYPES = ['公出', '出差', '其他'];
+  var UNCERTAIN_TYPES = ['在公司', '公出', '出差', '其他'];
+  var ROLE_MAP = { '主管': 'manager', 'manager': 'manager', '管理者': 'admin', 'admin': 'admin', '同仁': 'staff', 'staff': 'staff' };
+  var ROLE_NAME = { manager: '主管', admin: '管理者', staff: '同仁' };
+  function normRole(r) { return ROLE_MAP[String(r || '').trim().toLowerCase()] || ROLE_MAP[String(r || '').trim()] || 'staff'; }
   var MISSING_KINDS = ['全天公出', '出差', '請假', '調休', '其他'];
 
-  var ATT_COLS = ['紀錄ID', '日期', '員編', '姓名', '假日',
-    '班別', '班別上班', '班別下班', '調整班原因',
-    '上班時間', '上班裝置', '上班緯度', '上班經度', '上班誤差', '上班距離', '上班遠端原因',
-    '上班狀態', '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數',
-    '下班時間', '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因',
-    '下班狀態', '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數',
-    '加班分鐘', '加班原因',
+  var ATT_COLS = ['日期', '員編', '姓名', '班別', '上班時間', '下班時間', '上班狀態', '下班狀態', '說明', '確認狀態', '確認人',
+    '紀錄ID', '假日', '班別上班', '班別下班', '調整班原因',
+    '上班裝置', '上班緯度', '上班經度', '上班誤差', '上班距離', '上班遠端原因',
+    '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數',
+    '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因',
+    '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數',
+    '加班分鐘', '系統加班分鐘', '加班原因',
     '缺打卡原因', '缺打卡說明', '全日假別', '全日時數',
-    '補登', '補登原因', '紙本確認', '需確認', '確認狀態', '確認人', '確認時間', '確認備註',
-    '取消下班次數', '說明', '更新時間'];
+    '補登', '補登原因', '紙本確認', '需確認', '確認時間', '確認備註', '員工補充', '更新時間'];
+  var ATT_VISIBLE = 11;
+  var IN_FIELDS = ['班別', '班別上班', '班別下班', '調整班原因', '上班狀態', '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數'];
+  var OUT_FIELDS = ['下班時間', '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因', '下班狀態',
+    '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數', '加班分鐘', '系統加班分鐘', '加班原因'];
 
   /* ---------- 小工具 ---------- */
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -254,7 +261,8 @@ var Core = (function () {
       lunchS: tm('午休開始', 810), lunchE: tm('午休結束', 870), shiftLen: nm('班別總長分鐘', 540),
       radius: nm('打卡範圍公尺', 100), lat: nm('公司緯度', 25.0453), lng: nm('公司經度', 121.5158),
       startDate: normDate(s['系統啟用日']) || '2026-01-01', overnightCut: tm('跨日下班截止', 360),
-      company: s['公司名稱'] || '仕新管理顧問'
+      company: s['公司名稱'] || '仕新管理顧問', accMax: nm('定位誤差上限', 200), lockDate: normDate(s['已結算至']),
+      idleMin: nm('閒置登出分鐘', 10), editInMin: nm('上班修改分鐘', 30)
     };
   }
   function holidayMap(db) {
@@ -310,7 +318,7 @@ var Core = (function () {
         row['上班狀態'] = ch === 'leave' ? '上午請假' : '上午調休';
         row['遲到處理'] = ch === 'leave' ? '請假' : '調休';
         row['上班請假迄'] = m2t(end); row['上班請假時數'] = String(h);
-        row['紙本確認'] = 'Y'; r.paper = true;
+        r.paper = true;
         var eff = (end >= c.lunchS && end < c.lunchE) ? c.lunchE : end;
         if (inMin > eff) {
           var l2 = inMin - eff;
@@ -363,7 +371,7 @@ var Core = (function () {
         if (!ans.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
         row['下班狀態'] = ch === 'leave' ? '下午請假' : '下午調休';
         row['下班請假起'] = m2t(outMin); row['下班請假時數'] = String(h);
-        row['紙本確認'] = 'Y'; r.paper = true; return r;
+        r.paper = true; return r;
       }
       if (ch === 'early' || ch === 'other') {
         row['下班狀態'] = ch === 'early' ? '早退' : '其他';
@@ -375,10 +383,17 @@ var Core = (function () {
     }
     if (ev.prompt === 'overtime') {
       if (ch === 'ot') {
+        var om = ev.otMin;
+        if (ans.otMin !== undefined && ans.otMin !== null && String(ans.otMin).trim() !== '') {
+          om = parseInt(ans.otMin, 10);
+          if (isNaN(om) || om < 0) fail('加班分鐘數不正確');
+          if (om > ev.otMin) fail('加班分鐘不可超過系統計算的 ' + ev.otMin + ' 分');
+        }
+        if (om === 0) { row['下班狀態'] = '個人留辦'; row['加班分鐘'] = ''; row['系統加班分鐘'] = ''; return r; }
         if (!ans.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
-        row['下班狀態'] = '加班'; row['加班分鐘'] = String(ev.otMin);
+        row['下班狀態'] = '加班'; row['加班分鐘'] = String(om); row['系統加班分鐘'] = om < ev.otMin ? String(ev.otMin) : '';
         row['加班原因'] = req(ans.reason, '請填寫加班原因');
-        row['紙本確認'] = 'Y'; r.paper = true; return r;
+        r.paper = true; return r;
       }
       if (ch === 'stay') { row['下班狀態'] = '個人留辦'; row['加班分鐘'] = ''; return r; }
       fail('請選擇是否有申請加班');
@@ -386,13 +401,13 @@ var Core = (function () {
     return r;
   }
 
-  function remoteText(ans) {
+  function remoteText(ans, uncertain) {
     var rm = ans && ans.remote;
-    if (!rm || !rm.type) fail('您目前離公司較遠，請選擇原因');
-    if (REMOTE_TYPES.indexOf(rm.type) < 0) fail('原因不正確');
+    if (!rm || !rm.type) fail(uncertain ? '目前定位不夠準確，請選擇原因' : '您目前離公司較遠，請選擇原因');
+    if ((uncertain ? UNCERTAIN_TYPES : REMOTE_TYPES).indexOf(rm.type) < 0) fail('原因不正確');
     var note = String(rm.note || '').trim();
     if ((rm.type === '公出' || rm.type === '其他') && !note) fail(rm.type === '公出' ? '請填寫公出地點' : '請說明原因');
-    return rm.type + (note ? ' ' + note : '');
+    return (uncertain ? '定位不準：' : '') + rm.type + (note ? ' ' + note : '');
   }
 
   function needConfirm(row) {
@@ -426,15 +441,20 @@ var Core = (function () {
     if (os === '下午調休') p.push('調休' + row['下班請假時數'] + '小時（' + row['下班請假起'] + '~' + (row['班別下班'] || '18:30') + '）');
     if (os === '早退') p.push('早退' + row['提早離開分鐘'] + '分（' + row['提早離開原因'] + '）');
     if (os === '其他') p.push('提早離開' + row['提早離開分鐘'] + '分（' + row['提早離開原因'] + '）');
-    if (os === '加班') p.push('加班' + row['加班分鐘'] + '分（' + row['加班原因'] + '）');
+    if (os === '加班') p.push('加班' + row['加班分鐘'] + '分' + (row['系統加班分鐘'] ? '（系統計算' + row['系統加班分鐘'] + '分，本人修正）' : '') + '（' + row['加班原因'] + '）');
     if (os === '個人留辦') p.push('個人因素留辦，未申請加班');
     if (row['上班遠端原因']) p.push('上班遠端打卡：' + row['上班遠端原因']);
     if (row['下班遠端原因']) p.push('下班遠端打卡：' + row['下班遠端原因']);
+    if (row['下班時間'] && !row['上班時間'] && !row['缺打卡原因']) p.push('缺上班卡');
     if (row['補登']) p.push(row['補登'] + '補登' + (row['補登原因'] ? '（' + row['補登原因'] + '）' : ''));
     if (row['確認狀態'] === '退回') p.push('主管退回' + (row['確認備註'] ? '：' + row['確認備註'] : ''));
+    if (row['員工補充']) p.push('員工補充：' + row['員工補充']);
     return p.join('；');
   }
-  function finalize(row, now) { markConfirm(row); row['說明'] = buildNote(row); row['更新時間'] = now; }
+  function needsPaper(r) {
+    return /請假|調休/.test(String(r['上班狀態']) + String(r['下班狀態'])) || r['下班狀態'] === '加班' || r['缺打卡原因'] === '請假' || r['缺打卡原因'] === '調休';
+  }
+  function finalize(row, now) { markConfirm(row); row['紙本確認'] = needsPaper(row) ? 'Y' : ''; row['說明'] = buildNote(row); row['更新時間'] = now; }
 
   /* ---------- 查詢輔助 ---------- */
   function findRow(db, id, ds) {
@@ -445,7 +465,7 @@ var Core = (function () {
   function newRow(emp, ds, hol) {
     var r = {}; ATT_COLS.forEach(function (k) { r[k] = ''; });
     r['紀錄ID'] = uid(); r['日期'] = ds; r['員編'] = String(emp['員編']); r['姓名'] = emp['姓名'];
-    r['假日'] = isOff(ds, hol) ? 'Y' : ''; r['取消下班次數'] = '0';
+    r['假日'] = isOff(ds, hol) ? 'Y' : '';
     return r;
   }
   function empById(db, id) {
@@ -454,6 +474,8 @@ var Core = (function () {
     return null;
   }
   function activeEmps(db) { return db.employees().filter(function (e) { return String(e['在職']).toUpperCase() !== 'N' && e['員編']; }); }
+  function locked(c, ds) { return !!c.lockDate && normDate(ds) <= c.lockDate; }
+  function needOpen(c, ds) { if (locked(c, ds)) fail('此日期已月結鎖定，如需修改請聯絡主管'); }
   function mustPunch(e) { return String(e['需打卡']).toUpperCase() === 'Y'; }
 
   function pendingMissing(db, emp, clock, c, hol) {
@@ -461,13 +483,17 @@ var Core = (function () {
     var from = c.startDate, hire = normDate(emp['到職日']);
     if (hire && hire > from) from = hire;
     var limit = dAdd(clock.date, -120); if (limit > from) from = limit;
+    if (c.lockDate && dAdd(c.lockDate, 1) > from) from = dAdd(c.lockDate, 1);
     var out = [], d = from, y = dAdd(clock.date, -1);
     while (d <= y) {
-      if (!isOff(d, hol)) {
-        var r = findRow(db, emp['員編'], d);
-        if (!r) out.push({ date: d, wk: wk(d), type: 'noRecord' });
-        else if (r['上班時間'] && !r['下班時間'] && !r['缺打卡原因']) {
-          if (!(d === y && clock.min < c.overnightCut)) out.push({ date: d, wk: wk(d), type: 'noOut', inTime: r['上班時間'], shiftEnd: r['班別下班'] });
+      var r = findRow(db, emp['員編'], d);
+      if (!isOff(d, hol) || (r && (r['上班時間'] || r['下班時間']))) {
+        if (!r) { if (!isOff(d, hol)) out.push({ date: d, wk: wk(d), type: 'noRecord' }); }
+        else if (!r['缺打卡原因']) {
+          if (r['上班時間'] && !r['下班時間']) {
+            if (!(d === y && clock.min < c.overnightCut)) out.push({ date: d, wk: wk(d), type: 'noOut', inTime: r['上班時間'], shiftEnd: r['班別下班'] });
+          } else if (!r['上班時間'] && r['下班時間']) out.push({ date: d, wk: wk(d), type: 'noIn', outTime: r['下班時間'] });
+          else if (!r['上班時間'] && !r['下班時間'] && !isOff(d, hol)) out.push({ date: d, wk: wk(d), type: 'noRecord' });
         }
       }
       d = dAdd(d, 1);
@@ -475,37 +501,62 @@ var Core = (function () {
     return out;
   }
 
-  /* ---------- 打卡狀態 ---------- */
-  function punchState(db, emp, clock, c) {
-    var y = dAdd(clock.date, -1);
-    if (clock.min < c.overnightCut) {
-      var yr = findRow(db, emp['員編'], y);
-      if (yr && yr['上班時間'] && !yr['下班時間'] && !yr['缺打卡原因']) return { mode: 'out', date: y, row: yr, outMin: clock.min + 1440, overnight: true };
+  /* ---------- 打卡對象（上班取最早、下班取最晚） ---------- */
+  function target(db, emp, clock, c, kind) {
+    var today = clock.date, id = emp['員編'];
+    if (kind === 'out') {
+      if (clock.min < c.overnightCut) {
+        var yr = findRow(db, id, dAdd(today, -1));
+        if (yr && yr['上班時間'] && !yr['缺打卡原因']) return { mode: 'out', date: yr['日期'] ? normDate(yr['日期']) : dAdd(today, -1), row: yr, min: clock.min + 1440, overnight: true, again: !!yr['下班時間'] };
+      }
+      var r = findRow(db, id, today);
+      if (r && r['缺打卡原因']) fail('今天已登記為「' + r['缺打卡原因'] + '」');
+      if (r && r['上班時間']) return { mode: 'out', date: today, row: r, min: clock.min, again: !!r['下班時間'] };
+      return { mode: 'outNoIn', date: today, row: r, min: clock.min };
     }
-    var r = findRow(db, emp['員編'], clock.date);
-    if (!r || !r['上班時間']) return { mode: 'in', date: clock.date, row: r };
-    if (!r['下班時間']) return { mode: 'out', date: clock.date, row: r, outMin: clock.min };
-    return { mode: 'done', date: clock.date, row: r, canCancel: num(r['取消下班次數']) < 1 && String(r['補登'] || '').indexOf('下班') < 0 };
+    var r2 = findRow(db, id, today);
+    if (r2 && r2['缺打卡原因']) fail('今天已登記為「' + r2['缺打卡原因'] + '」');
+    if (r2 && r2['上班時間']) return { mode: 'dupIn', date: today, row: r2, min: clock.min };
+    if (r2 && r2['下班時間']) return { mode: 'inAfterOut', date: today, row: r2, min: clock.min };
+    return { mode: 'in', date: today, row: r2, min: clock.min };
   }
+  function outMinOf(row) { var m = t2m(row['下班時間']); return m === null ? null : m + (row['下班跨日'] === 'Y' ? 1440 : 0); }
 
   function locInfo(p, c) {
     var lat = parseFloat(p.lat), lng = parseFloat(p.lng);
     if (isNaN(lat) || isNaN(lng)) fail('NEED_LOCATION');
-    var dist = haversine(lat, lng, c.lat, c.lng);
-    return { lat: lat, lng: lng, acc: Math.round(num(p.acc)), dist: dist, remote: dist > c.radius };
+    var dist = haversine(lat, lng, c.lat, c.lng), acc = Math.round(num(p.acc));
+    var uncertain = acc > c.accMax;
+    return { lat: lat, lng: lng, acc: acc, dist: dist, uncertain: uncertain, remote: uncertain || dist > c.radius };
   }
 
   function previewObj(db, emp, clock, c, hol, p) {
-    var st = punchState(db, emp, clock, c);
+    var kind = p.kind === 'out' ? 'out' : 'in';
+    var t = target(db, emp, clock, c, kind);
+    needOpen(c, t.date);
     var loc = locInfo(p, c);
-    var res = { mode: st.mode, date: st.date, wk: wk(st.date), time: m2t(clock.min), overnight: !!st.overnight,
-      dist: loc.dist, acc: loc.acc, remote: loc.remote, radius: c.radius, holiday: isOff(st.date, hol) ? (hol[st.date] || '週末') : '' };
-    if (st.mode === 'in') res.ev = evalIn(clock.min, isOff(st.date, hol), c);
-    if (st.mode === 'out') { res.ev = evalOut(st.row, st.outMin, c); res.inTime = st.row['上班時間']; res.shiftEnd = st.row['班別下班']; }
-    if (st.mode === 'done') { res.canCancel = st.canCancel; res.inTime = st.row['上班時間']; res.outTime = st.row['下班時間']; }
+    var res = { kind: kind, mode: t.mode, date: t.date, wk: wk(t.date), time: m2t(clock.min), overnight: !!t.overnight, again: !!t.again,
+      dist: loc.uncertain ? null : loc.dist, acc: loc.uncertain ? null : loc.acc, remote: loc.remote, uncertain: loc.uncertain, radius: c.radius,
+      holiday: isOff(t.date, hol) ? (hol[t.date] || '週末') : '' };
+    if (t.mode === 'in') res.ev = evalIn(clock.min, isOff(t.date, hol), c);
+    if (t.mode === 'out') { res.ev = evalOut(t.row, t.min, c); res.inTime = t.row['上班時間']; res.shiftEnd = t.row['班別下班']; res.prevOut = t.row['下班時間']; }
+    if (t.mode === 'dupIn' || t.mode === 'inAfterOut') { res.inTime = t.row['上班時間']; res.outTime = t.row['下班時間']; }
     return res;
   }
-  function sameEv(a, b) { return a && b && a.prompt === b.prompt && (a.tier || '') === (b.tier || ''); }
+  function sameEv(a, b) { return a && b && a.prompt === b.prompt && (a.tier || '') === (b.tier || '') && (a.otMin || 0) === (b.otMin || 0) && (a.earlyMin || 0) === (b.earlyMin || 0); }
+  function evMatch(a, b) { return a.prompt === 'none' || sameEv(a, b); }
+  function clearFields(row, list) { list.forEach(function (k) { row[k] = ''; }); }
+  function setLoc(row, side, p, loc, ans) {
+    row[side + '裝置'] = '電腦'; row[side + '緯度'] = String(p.lat); row[side + '經度'] = String(p.lng);
+    row[side + '誤差'] = String(loc.acc); row[side + '距離'] = String(loc.dist);
+    row[side + '遠端原因'] = loc.remote ? remoteText(ans, loc.uncertain) : '';
+  }
+  function editInfo(row, clock, c) {
+    if (!row || !row['上班時間'] || row['下班時間'] || row['補登'] || normDate(row['日期']) !== clock.date) return null;
+    var inMin = t2m(row['上班時間']);
+    if (clock.min - inMin > c.editInMin || clock.min < inMin) return null;
+    return { until: m2t(inMin + c.editInMin), inMin: inMin };
+  }
 
   /* ---------- 統計 ---------- */
   function statsOf(rows, pendingCount) {
@@ -575,6 +626,7 @@ var Core = (function () {
     if (r['上班遠端原因'] || r['下班遠端原因']) codes.push('外');
     if (r['補登']) codes.push('補');
     if (r['上班時間'] && !r['下班時間']) codes.push('…');
+    if (r['下班時間'] && !r['上班時間']) codes.push('缺上');
     var cls = codes.indexOf('遲') >= 0 || codes.indexOf('早') >= 0 ? 'warn' : codes.length ? 'info' : 'ok';
     if (r['確認狀態'] === '待確認') cls += ' pend';
     return { code: codes.length ? codes.join('') : '✓', cls: cls };
@@ -586,13 +638,23 @@ var Core = (function () {
       in: r['上班時間'], out: r['下班時間'] ? r['下班時間'] + (r['下班跨日'] === 'Y' ? '(+1)' : '') : '',
       inDist: r['上班距離'], outDist: r['下班距離'], inStatus: r['上班狀態'], outStatus: r['下班狀態'],
       late: rowLate(r), early: rowEarly(r), ot: num(r['加班分鐘']), leaveH: rowLeaveH(r), compH: rowCompH(r),
-      note: r['說明'] || buildNote(r), confirm: r['確認狀態'], confirmBy: r['確認人'], paper: r['紙本確認'] };
+      note: r['說明'] || buildNote(r), confirm: r['確認狀態'], confirmBy: r['確認人'], confirmAt: r['確認時間'], confirmNote: r['確認備註'],
+      reply: r['員工補充'], paper: r['紙本確認'], noIn: !!(r['下班時間'] && !r['上班時間'] && !r['缺打卡原因']) };
   }
 
   /* ---------- 權限 ---------- */
   function isMgr(u) { return u.role === 'manager'; }
   function canView(u) { return u.role === 'manager' || u.role === 'admin'; }
-  function needMgr(u) { if (!isMgr(u)) fail('只有 manager 可以執行此動作'); }
+  function needMgr(u) { if (!isMgr(u)) fail('只有主管可以執行此動作'); }
+  function whyOf(r) {
+    var why = [];
+    if (r['班別'] === '調整班') why.push('調整班');
+    if (String(r['上班遠端原因'] + r['下班遠端原因']).indexOf('定位不準') >= 0) why.push('定位不準');
+    if ((r['上班遠端原因'] && r['上班遠端原因'].indexOf('定位不準') < 0) || (r['下班遠端原因'] && r['下班遠端原因'].indexOf('定位不準') < 0)) why.push('遠端打卡');
+    if (r['補登']) why.push('補登');
+    if (r['缺打卡原因']) why.push('缺打卡說明');
+    return why.join('、');
+  }
   function needView(u) { if (!canView(u)) fail('沒有權限查看'); }
 
   /* ---------- 動作 ---------- */
@@ -600,135 +662,239 @@ var Core = (function () {
     var db = ctx.db, u = ctx.user, clock = ctx.clock, c = cfg(db), hol = holidayMap(db);
     var me = empById(db, u.id); if (!me) fail('找不到員工資料');
     var stamp = clock.date + ' ' + m2t(clock.min);
-    function log(act, detail) { db.log({ 時間: stamp, 員編: u.id, 姓名: me['姓名'], 動作: act, 內容: JSON.stringify(detail || {}) }); }
+    function log(act, detail, text) { db.log({ 時間: stamp, 員編: u.id, 姓名: me['姓名'], 動作: act, 內容: text || '', 原始資料: JSON.stringify(detail || {}) }); }
+    function md(ds) { ds = normDate(ds); return ds.slice(5).replace('-', '/') + '（' + wk(ds) + '）'; }
+
+    function distText(loc) { return loc.uncertain ? '定位不準（誤差 ±' + loc.acc + ' 公尺）' : '距離公司 ' + (loc.dist >= 1000 ? (loc.dist / 1000).toFixed(1) + ' 公里' : loc.dist + ' 公尺') + '（誤差 ±' + loc.acc + ' 公尺）'; }
+    function noMobile() { if (p.device === 'mobile') fail('手機無法打卡，請使用電腦打卡'); }
+    function addBu(row, side, reason) {
+      var b = String(row['補登'] || '');
+      row['補登'] = b ? (b.indexOf(side) >= 0 ? b : b + '、' + side) : side;
+      reason = String(reason || '').trim();
+      if (reason) row['補登原因'] = row['補登原因'] ? row['補登原因'] + '；' + reason : reason;
+    }
+    function clone(r) { var o = {}; for (var k in r) o[k] = r[k]; return o; }
+    function copyInto(dst, src) { for (var k in src) dst[k] = src[k]; }
+    function fillRow() {
+      var ds = normDate(p.date || clock.date); needOpen(c, ds);
+      var r = findRow(db, me['員編'], ds);
+      if (!r || r['上班時間'] || !r['下班時間'] || r['缺打卡原因']) fail('此日期不需補登上班');
+      return r;
+    }
+    function fillTime(r) {
+      var tm = t2m(p.time); if (tm === null) fail('請填寫上班時間');
+      if (tm >= outMinOf(r)) fail('上班時間必須早於下班時間 ' + r['下班時間']);
+      return tm;
+    }
 
     switch (action) {
       case 'bootstrap': {
         var pend = pendingMissing(db, me, clock, c, hol);
-        var st = punchState(db, me, clock, c);
+        var tr = findRow(db, me['員編'], clock.date), yr0 = null;
+        if (clock.min < c.overnightCut) { yr0 = findRow(db, me['員編'], dAdd(clock.date, -1)); if (!(yr0 && yr0['上班時間'] && !yr0['缺打卡原因'])) yr0 = null; }
         var nConfirm = 0;
         if (isMgr(u)) nConfirm = db.att().filter(function (r) { return r['確認狀態'] === '待確認' && String(r['員編']) !== String(u.id); }).length;
-        return { user: { id: u.id, name: me['姓名'], role: u.role, mustPunch: mustPunch(me), mustChange: !!u.mustChange },
+        var ed = editInfo(tr, clock, c);
+        if (ed && evalIn(ed.inMin, isOff(clock.date, hol), c).prompt === 'none') ed = null;
+        return { user: { id: u.id, name: me['姓名'], role: u.role, roleName: ROLE_NAME[u.role], mustPunch: mustPunch(me), mustChange: !!u.mustChange },
           today: clock.date, wk: wk(clock.date), time: m2t(clock.min), holiday: isOff(clock.date, hol) ? (hol[clock.date] || '週末') : '',
           office: { lat: c.lat, lng: c.lng, radius: c.radius, name: c.company },
-          state: { mode: st.mode, date: st.date, in: st.row ? st.row['上班時間'] : '', out: st.row ? st.row['下班時間'] : '', shiftEnd: st.row ? st.row['班別下班'] : '', canCancel: !!st.canCancel, overnight: !!st.overnight },
-          pending: pend, confirmCount: nConfirm,
-          lists: { leaveTypes: LEAVE_TYPES, adjustReasons: ADJUST_REASONS, remoteTypes: REMOTE_TYPES, missingKinds: MISSING_KINDS },
-          rules: { start: m2t(c.start), end: m2t(c.end), lunchS: m2t(c.lunchS), lunchE: m2t(c.lunchE), grace: c.grace, otBuffer: c.otBuffer } };
+          state: { in: tr ? tr['上班時間'] : '', out: tr ? tr['下班時間'] : '', shiftEnd: tr ? tr['班別下班'] : '', note: tr ? tr['說明'] : '',
+            noIn: !!(tr && tr['下班時間'] && !tr['上班時間'] && !tr['缺打卡原因']), absence: tr ? tr['缺打卡原因'] : '',
+            editUntil: ed ? ed.until : '', overnight: yr0 ? { date: normDate(yr0['日期']), in: yr0['上班時間'], out: yr0['下班時間'] } : null },
+          pending: pend, confirmCount: nConfirm, lockDate: c.lockDate,
+          lists: { leaveTypes: LEAVE_TYPES, adjustReasons: ADJUST_REASONS, remoteTypes: REMOTE_TYPES, uncertainTypes: UNCERTAIN_TYPES, missingKinds: MISSING_KINDS },
+          rules: { start: m2t(c.start), end: m2t(c.end), lunchS: m2t(c.lunchS), lunchE: m2t(c.lunchE), grace: c.grace, otBuffer: c.otBuffer, idleMin: c.idleMin, editInMin: c.editInMin } };
       }
 
-      case 'preview': {
-        if (p.device === 'mobile') fail('手機無法打卡，請使用電腦打卡');
-        return previewObj(db, me, clock, c, hol, p);
-      }
+      case 'preview': { noMobile(); return previewObj(db, me, clock, c, hol, p); }
 
       case 'punch': {
-        if (p.device === 'mobile') fail('手機無法打卡，請使用電腦打卡');
+        noMobile();
         var pv = previewObj(db, me, clock, c, hol, p);
         if (pv.mode !== p.mode) return { reprompt: true, preview: pv, message: '打卡狀態已變更，請重新確認' };
-        if (pv.mode === 'done') fail('今天已完成上下班打卡');
-        if (pv.ev.prompt !== 'none' && !sameEv(pv.ev, p.ev)) return { reprompt: true, preview: pv, message: '時間已跨過判斷點，請重新確認' };
-        var ans = p.answers || {};
-        var st2 = punchState(db, me, clock, c);
-        var row = st2.row || newRow(me, st2.date, hol);
-        var res, side = pv.mode === 'in' ? '上班' : '下班';
-        if (pv.mode === 'in') res = applyIn(row, clock.min, pv.ev, ans, c);
-        else res = applyOut(row, st2.outMin, pv.ev, ans, c);
-        row[side + '裝置'] = '電腦'; row[side + '緯度'] = String(p.lat); row[side + '經度'] = String(p.lng);
-        row[side + '誤差'] = String(pv.acc); row[side + '距離'] = String(pv.dist);
-        row[side + '遠端原因'] = pv.remote ? remoteText(ans) : '';
-        if (pv.remote || res.confirm) resetConfirm(row);
+        var kind = pv.kind, t = target(db, me, clock, c, kind), ans = p.answers || {}, loc = locInfo(p, c);
+        if (t.mode === 'inAfterOut') fail('今天已有下班卡，請用「補登上班」');
+        if (t.mode === 'dupIn') {
+          var msg = '今天已有上班紀錄 ' + t.row['上班時間'] + '，以最早一筆為準';
+          log('重複上班打卡', { date: t.date, time: m2t(clock.min), dist: loc.dist, acc: loc.acc }, md(t.date) + ' ' + m2t(clock.min) + '，' + distText(loc) + '；' + msg);
+          return { ok: true, dup: true, message: msg };
+        }
+        if ((t.mode === 'in' || t.mode === 'out') && !evMatch(pv.ev, p.ev)) return { reprompt: true, preview: pv, message: '時間已跨過判斷點，請重新確認' };
+        var row = t.row || newRow(me, t.date, hol), res = { paper: false, confirm: false }, side;
+        if (t.mode === 'in') { side = '上班'; res = applyIn(row, clock.min, pv.ev, ans, c); }
+        else if (t.mode === 'out') { side = '下班'; var work = clone(row); clearFields(work, OUT_FIELDS); res = applyOut(work, t.min, pv.ev, ans, c); copyInto(row, work); }
+        else { side = '下班'; clearFields(row, OUT_FIELDS); row['下班時間'] = m2t(t.min); }
+        setLoc(row, side, p, loc, ans);
+        if (loc.remote || res.confirm) resetConfirm(row);
         finalize(row, stamp);
         db.saveAtt(row);
-        log(side + '打卡', { date: row['日期'], time: side === '上班' ? row['上班時間'] : row['下班時間'], dist: pv.dist, acc: pv.acc, ans: ans });
-        return { ok: true, side: side, time: m2t(clock.min), paper: res.paper, note: row['說明'], needConfirm: row['確認狀態'] === '待確認' };
+        var tm0 = row[side + '時間'] + (side === '下班' && row['下班跨日'] === 'Y' ? '（跨日）' : '');
+        log(side + '打卡' + (t.again ? '（更新）' : ''), { date: row['日期'], time: tm0, dist: loc.dist, acc: loc.acc, ans: ans },
+          md(row['日期']) + ' ' + tm0 + '，' + distText(loc) + (row['說明'] ? '；' + row['說明'] : ''));
+        return { ok: true, side: side, time: m2t(clock.min), paper: res.paper, note: row['說明'], needConfirm: row['確認狀態'] === '待確認',
+          needIn: t.mode === 'outNoIn', date: normDate(row['日期']), again: !!t.again };
       }
 
-      case 'cancelOut': {
-        var s3 = punchState(db, me, clock, c);
-        if (s3.mode !== 'done' || !s3.canCancel) fail('目前無法取消下班卡（每天限取消一次）');
-        var r3 = s3.row;
-        ['下班時間', '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因', '下班狀態', '提早離開分鐘', '提早離開原因',
-          '下班假別', '下班請假起', '下班請假時數', '加班分鐘', '加班原因'].forEach(function (k) { r3[k] = ''; });
-        r3['取消下班次數'] = String(num(r3['取消下班次數']) + 1);
-        if (!(r3['上班狀態'] === '上午請假' || r3['上班狀態'] === '上午調休')) r3['紙本確認'] = '';
-        finalize(r3, stamp); db.saveAtt(r3); log('取消下班卡', { date: r3['日期'] });
-        return { ok: true };
+      case 'editInfo': {
+        noMobile();
+        var r1 = findRow(db, me['員編'], clock.date), e1 = editInfo(r1, clock, c);
+        if (!e1) fail('已超過可修改的時間');
+        var ev1 = evalIn(e1.inMin, isOff(clock.date, hol), c);
+        if (ev1.prompt === 'none') fail('今天上班沒有需要選擇的項目');
+        return { ev: ev1, time: r1['上班時間'], until: e1.until };
+      }
+      case 'editIn': {
+        noMobile();
+        var r2 = findRow(db, me['員編'], clock.date), e2 = editInfo(r2, clock, c);
+        if (!e2) fail('已超過可修改的時間');
+        needOpen(c, clock.date);
+        var ev2 = evalIn(e2.inMin, isOff(clock.date, hol), c);
+        if (!sameEv(ev2, p.ev)) return { reprompt: true, ev: ev2 };
+        var w2 = clone(r2); clearFields(w2, IN_FIELDS);
+        var res2 = applyIn(w2, e2.inMin, ev2, p.answers || {}, c);
+        copyInto(r2, w2);
+        if (res2.confirm) resetConfirm(r2);
+        finalize(r2, stamp); db.saveAtt(r2);
+        log('修改上班選擇', { ans: p.answers }, md(clock.date) + ' 上班 ' + r2['上班時間'] + ' 改為：' + (r2['說明'] || '正常'));
+        return { ok: true, paper: res2.paper, note: r2['說明'], needConfirm: r2['確認狀態'] === '待確認' };
       }
 
       case 'evalIn': {   // 補登今天的上班卡（試算）
-        if (p.device === 'mobile') fail('手機無法補登上班卡，請使用電腦');
-        var s4 = punchState(db, me, clock, c);
-        if (s4.mode !== 'in' || s4.date !== clock.date) fail('今天已有上班紀錄');
+        noMobile();
+        var s4 = target(db, me, clock, c, 'in');
+        if (s4.mode !== 'in') fail(s4.mode === 'inAfterOut' ? '今天已有下班卡，請用「補登上班」' : '今天已有上班紀錄');
         var tm = t2m(p.time); if (tm === null || tm > clock.min) fail('補登時間不可晚於現在');
         return { ev: evalIn(tm, isOff(clock.date, hol), c), time: m2t(tm) };
       }
       case 'manualIn': {
-        if (p.device === 'mobile') fail('手機無法補登上班卡，請使用電腦');
-        var s5 = punchState(db, me, clock, c);
-        if (s5.mode !== 'in' || s5.date !== clock.date) fail('今天已有上班紀錄');
+        noMobile();
+        var s5 = target(db, me, clock, c, 'in');
+        if (s5.mode !== 'in') fail('今天已有上班紀錄');
+        needOpen(c, clock.date);
         var tm5 = t2m(p.time); if (tm5 === null || tm5 > clock.min) fail('補登時間不可晚於現在');
         var ev5 = evalIn(tm5, isOff(clock.date, hol), c);
-        if (ev5.prompt !== 'none' && !sameEv(ev5, p.ev)) return { reprompt: true, ev: ev5 };
+        if (!evMatch(ev5, p.ev)) return { reprompt: true, ev: ev5 };
         var row5 = s5.row || newRow(me, clock.date, hol);
         var res5 = applyIn(row5, tm5, ev5, p.answers || {}, c);
-        row5['上班裝置'] = '補登'; row5['補登'] = '上班';
-        row5['確認備註'] = ''; resetConfirm(row5);
-        row5['補登原因'] = String(p.reason || '').trim(); finalize(row5, stamp);
-        db.saveAtt(row5); log('補登上班', { time: m2t(tm5), ans: p.answers, reason: p.reason });
+        row5['上班裝置'] = '補登'; addBu(row5, '上班', req(p.reason, '請填寫補登原因'));
+        resetConfirm(row5); finalize(row5, stamp);
+        db.saveAtt(row5); log('補登上班', { time: m2t(tm5), ans: p.answers, reason: p.reason }, md(clock.date) + ' 補登上班 ' + m2t(tm5) + (row5['說明'] ? '；' + row5['說明'] : ''));
         return { ok: true, paper: res5.paper };
+      }
+
+      case 'evalManualOut': case 'manualOut': {   // 定位失敗時補登下班
+        noMobile();
+        var t6 = target(db, me, clock, c, 'out');
+        needOpen(c, t6.date);
+        var tm6 = t2m(p.time); if (tm6 === null) fail('請填寫下班時間');
+        var om6;
+        if (t6.overnight) om6 = tm6 <= clock.min ? tm6 + 1440 : tm6;
+        else { if (tm6 > clock.min) fail('補登時間不可晚於現在'); om6 = tm6; }
+        if (t6.mode === 'outNoIn') {
+          if (action === 'evalManualOut') return { needIn: true, time: m2t(om6) };
+          var r6 = t6.row || newRow(me, t6.date, hol);
+          clearFields(r6, OUT_FIELDS); r6['下班時間'] = m2t(om6); r6['下班裝置'] = '補登';
+          addBu(r6, '下班', req(p.reason, '請填寫補登原因'));
+          resetConfirm(r6); finalize(r6, stamp); db.saveAtt(r6);
+          log('補登下班', { time: m2t(om6), reason: p.reason }, md(t6.date) + ' 補登下班 ' + m2t(om6) + '（缺上班卡）');
+          return { ok: true, needIn: true, date: t6.date };
+        }
+        if (om6 <= t2m(t6.row['上班時間'])) fail('下班時間必須晚於上班時間 ' + t6.row['上班時間']);
+        var ev6 = evalOut(t6.row, om6, c);
+        if (action === 'evalManualOut') return { ev: ev6, time: m2t(om6) };
+        if (!evMatch(ev6, p.ev)) return { reprompt: true, ev: ev6 };
+        var w6 = clone(t6.row); clearFields(w6, OUT_FIELDS);
+        var res6 = applyOut(w6, om6, ev6, p.answers || {}, c);
+        copyInto(t6.row, w6);
+        t6.row['下班裝置'] = '補登'; addBu(t6.row, '下班', req(p.reason, '請填寫補登原因'));
+        resetConfirm(t6.row); finalize(t6.row, stamp); db.saveAtt(t6.row);
+        log('補登下班', { time: m2t(om6), ans: p.answers, reason: p.reason }, md(t6.date) + ' 補登下班 ' + m2t(om6) + (t6.row['說明'] ? '；' + t6.row['說明'] : ''));
+        return { ok: true, paper: res6.paper };
+      }
+
+      case 'evalFillIn': {
+        var r7 = fillRow(), tm7 = fillTime(r7);
+        return { ev: evalIn(tm7, isOff(normDate(r7['日期']), hol), c), time: m2t(tm7), outTime: r7['下班時間'] };
+      }
+      case 'evalFillOut': {
+        var r8 = fillRow(), tm8 = fillTime(r8), ev8 = evalIn(tm8, isOff(normDate(r8['日期']), hol), c);
+        if (!evMatch(ev8, p.evIn)) return { reprompt: true };
+        var w8 = clone(r8); clearFields(w8, IN_FIELDS); applyIn(w8, tm8, ev8, p.ansIn || {}, c);
+        return { ev: evalOut(w8, outMinOf(r8), c), time: r8['下班時間'] };
+      }
+      case 'fillIn': {
+        var r9 = fillRow(), tm9 = fillTime(r9), ev9 = evalIn(tm9, isOff(normDate(r9['日期']), hol), c);
+        if (!evMatch(ev9, p.evIn)) return { reprompt: true };
+        var w9 = clone(r9); clearFields(w9, IN_FIELDS);
+        var ri = applyIn(w9, tm9, ev9, p.ansIn || {}, c);
+        var eo = evalOut(w9, outMinOf(r9), c);
+        if (!evMatch(eo, p.evOut)) return { reprompt: true };
+        var keepOut = {}; OUT_FIELDS.forEach(function (k) { keepOut[k] = w9[k]; });
+        ['下班狀態', '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數', '加班分鐘', '系統加班分鐘', '加班原因'].forEach(function (k) { w9[k] = ''; });
+        var ro = applyOut(w9, outMinOf(r9), eo, p.ansOut || {}, c);
+        ['下班時間', '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因'].forEach(function (k) { w9[k] = keepOut[k]; });
+        copyInto(r9, w9);
+        r9['上班裝置'] = '補登'; addBu(r9, '上班', req(p.reason, '請填寫補登原因'));
+        resetConfirm(r9); finalize(r9, stamp); db.saveAtt(r9);
+        log('補登上班', { date: r9['日期'], time: m2t(tm9), p: p }, md(r9['日期']) + ' 補登上班 ' + m2t(tm9) + (r9['說明'] ? '；' + r9['說明'] : ''));
+        return { ok: true, paper: ri.paper || ro.paper, note: r9['說明'] };
       }
 
       case 'evalOut': {   // 缺下班卡補登（試算）
         var pend6 = pendingMissing(db, me, clock, c, hol).filter(function (x) { return x.date === p.date && x.type === 'noOut'; });
         if (!pend6.length) fail('此日期不需補登');
-        var r6 = findRow(db, me['員編'], p.date);
+        var r10 = findRow(db, me['員編'], p.date);
         var om = t2m(p.time); if (om === null) fail('請填寫下班時間');
-        if (om <= t2m(r6['上班時間'])) om += 1440;
-        return { ev: evalOut(r6, om, c), time: m2t(om) };
+        if (om <= t2m(r10['上班時間'])) om += 1440;
+        return { ev: evalOut(r10, om, c), time: m2t(om) };
       }
 
       case 'fixMissing': {
         var pend7 = pendingMissing(db, me, clock, c, hol).filter(function (x) { return x.date === p.date; });
         if (!pend7.length) fail('此日期不需處理');
-        var it = pend7[0], r7, res7 = { paper: false };
+        needOpen(c, p.date);
+        var it = pend7[0], r11, res7 = { paper: false };
+        if (it.type === 'noIn') fail('請用「補登上班」處理');
         if (it.type === 'noRecord') {
           var k = req(p.kind, '請選擇原因');
           if (MISSING_KINDS.indexOf(k) < 0) fail('原因不正確');
-          r7 = newRow(me, p.date, hol);
-          r7['缺打卡原因'] = k;
-          if (k === '全天公出') r7['缺打卡說明'] = req(p.note, '請填寫公出地點');
-          else if (k === '其他') r7['缺打卡說明'] = req(p.note, '請說明原因');
-          else r7['缺打卡說明'] = String(p.note || '').trim();
+          r11 = findRow(db, me['員編'], p.date) || newRow(me, p.date, hol);
+          r11['缺打卡原因'] = k;
+          if (k === '全天公出') r11['缺打卡說明'] = req(p.note, '請填寫公出地點');
+          else if (k === '其他') r11['缺打卡說明'] = req(p.note, '請說明原因');
+          else r11['缺打卡說明'] = String(p.note || '').trim();
           if (k === '請假' || k === '調休') {
-            if (k === '請假') r7['全日假別'] = req(p.leaveType, '請選擇假別');
+            if (k === '請假') r11['全日假別'] = req(p.leaveType, '請選擇假別');
             var h7 = num(p.hours); if (h7 <= 0) fail('請填寫時數');
-            r7['全日時數'] = String(h7);
+            r11['全日時數'] = String(h7);
             if (!p.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
-            r7['紙本確認'] = 'Y'; res7.paper = true;
+            res7.paper = true;
           }
         } else {
-          r7 = findRow(db, me['員編'], p.date);
+          r11 = findRow(db, me['員編'], p.date);
           var om7 = t2m(p.time); if (om7 === null) fail('請填寫下班時間');
-          if (om7 <= t2m(r7['上班時間'])) om7 += 1440;
-          var ev7 = evalOut(r7, om7, c);
-          if (ev7.prompt !== 'none' && !sameEv(ev7, p.ev)) return { reprompt: true, ev: ev7 };
-          res7 = applyOut(r7, om7, ev7, p.answers || {}, c);
-          r7['下班裝置'] = '補登'; r7['補登'] = r7['補登'] ? r7['補登'] + '、下班' : '下班';
+          if (om7 <= t2m(r11['上班時間'])) om7 += 1440;
+          var ev7 = evalOut(r11, om7, c);
+          if (!evMatch(ev7, p.ev)) return { reprompt: true, ev: ev7 };
+          var w7 = clone(r11); clearFields(w7, OUT_FIELDS);
+          res7 = applyOut(w7, om7, ev7, p.answers || {}, c);
+          copyInto(r11, w7);
+          r11['下班裝置'] = '補登'; addBu(r11, '下班', p.reason);
         }
-        if (it.type === 'noOut') r7['補登原因'] = String(p.reason || '').trim();
-        resetConfirm(r7);
-        finalize(r7, stamp);
-        db.saveAtt(r7); log('缺打卡處理', { date: p.date, type: it.type, p: p });
+        resetConfirm(r11);
+        finalize(r11, stamp);
+        db.saveAtt(r11);
+        log('缺打卡處理', { date: p.date, type: it.type, p: p }, md(p.date) + (it.type === 'noRecord' ? ' 未打卡說明：' : ' 補登下班：') + (r11['說明'] || ''));
         return { ok: true, paper: res7.paper };
       }
 
       case 'myMonth': {
-        var target = p.id && String(p.id) !== String(u.id) ? (needView(u), empById(db, p.id)) : me;
-        if (!target) fail('找不到員工');
+        var tgtEmp = p.id && String(p.id) !== String(u.id) ? (needView(u), empById(db, p.id)) : me;
+        if (!tgtEmp) fail('找不到員工');
         var ym = p.ym || clock.date.slice(0, 7);
-        var rows = monthRows(db, target['員編'], ym);
-        var pend8 = pendingMissing(db, target, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym; });
+        var rows = monthRows(db, tgtEmp['員編'], ym);
+        var pend8 = pendingMissing(db, tgtEmp, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym; });
         var pendSet = {}; pend8.forEach(function (x) { pendSet[x.date] = x.type; });
         var days = monthDays(ym).map(function (ds) {
           var r = null; rows.forEach(function (x) { if (normDate(x['日期']) === ds) r = x; });
@@ -737,17 +903,17 @@ var Core = (function () {
           if (pendSet[ds]) v.pending = pendSet[ds];
           return v;
         });
-        return { emp: { id: target['員編'], name: target['姓名'] }, ym: ym, days: days, stats: statsOf(rows, pend8.length) };
+        return { emp: { id: tgtEmp['員編'], name: tgtEmp['姓名'] }, ym: ym, days: days, stats: statsOf(rows, pend8.length) };
       }
 
       case 'board': {
         needView(u);
         var list = activeEmps(db).map(function (e) {
-          var st = punchState(db, e, clock, c), r = findRow(db, e['員編'], clock.date);
-          return { id: e['員編'], name: e['姓名'], role: e['角色'], mustPunch: mustPunch(e),
+          var r = findRow(db, e['員編'], clock.date);
+          return { id: e['員編'], name: e['姓名'], role: normRole(e['角色']), mustPunch: mustPunch(e),
             in: r ? r['上班時間'] : '', out: r ? r['下班時間'] : '', inStatus: r ? r['上班狀態'] : '', outStatus: r ? r['下班狀態'] : '',
             remote: r ? (r['上班遠端原因'] || r['下班遠端原因']) : '', inDist: r ? r['上班距離'] : '', note: r ? (r['說明'] || '') : '',
-            shift: r ? r['班別'] : '', shiftEnd: r ? r['班別下班'] : '', confirm: r ? r['確認狀態'] : '', overnight: !!st.overnight };
+            shift: r ? r['班別'] : '', shiftEnd: r ? r['班別下班'] : '', confirm: r ? r['確認狀態'] : '', noIn: !!(r && r['下班時間'] && !r['上班時間']) };
         });
         return { date: clock.date, wk: wk(clock.date), time: m2t(clock.min), holiday: isOff(clock.date, hol) ? (hol[clock.date] || '週末') : '', list: list };
       }
@@ -755,33 +921,73 @@ var Core = (function () {
       case 'pending': {
         needMgr(u);
         var items = db.att().filter(function (r) { return r['確認狀態'] === '待確認' && String(r['員編']) !== String(u.id); })
-          .map(function (r) {
-            var why = [];
-            if (r['班別'] === '調整班') why.push('調整班');
-            if (r['上班遠端原因'] || r['下班遠端原因']) why.push('遠端打卡');
-            if (r['補登']) why.push('補登');
-            if (r['缺打卡原因']) why.push('缺打卡說明');
-            var v = rowView(r); v.why = why.join('、'); return v;
-          })
+          .map(function (r) { var v = rowView(r); v.why = whyOf(r); return v; })
           .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
         return { items: items };
       }
 
-      case 'confirm': {
+      case 'confirm': case 'setConfirm': {
         needMgr(u);
-        var ids = p.ids || [], ok = !!p.ok, n = 0;
-        if (!ok && !String(p.note || '').trim()) fail('退回時請填寫原因');
+        var ids = p.ids || [], status = p.status || (p.ok ? '已確認' : '退回'), n = 0, done = [];
+        if (['已確認', '退回', '待確認'].indexOf(status) < 0) fail('狀態不正確');
+        var note = String(p.note || '').trim();
+        if (status === '退回' && !note) fail('退回時請填寫原因');
         db.att().forEach(function (r) {
-          if (ids.indexOf(r['紀錄ID']) < 0) return;
+          if (ids.indexOf(r['紀錄ID']) < 0 || r['需確認'] !== 'Y') return;
           if (String(r['員編']) === String(u.id)) fail('不能確認自己的紀錄');
-          if (r['確認狀態'] !== '待確認') return;
-          r['確認狀態'] = ok ? '已確認' : '退回'; r['確認人'] = me['姓名']; r['確認時間'] = stamp;
-          r['確認備註'] = ok ? '' : String(p.note).trim();
+          needOpen(c, r['日期']);
+          if (r['確認狀態'] === status) return;
+          r['確認狀態'] = status;
+          if (status === '待確認') { r['確認人'] = ''; r['確認時間'] = ''; r['確認備註'] = ''; }
+          else { r['確認人'] = me['姓名']; r['確認時間'] = stamp; r['確認備註'] = status === '退回' ? note : ''; }
           r['說明'] = buildNote(r); r['更新時間'] = stamp;
-          db.saveAtt(r); n++;
+          db.saveAtt(r); n++; done.push(r['員編'] + ' ' + r['姓名'] + ' ' + md(r['日期']));
         });
-        log(ok ? '確認' : '退回', { ids: ids, note: p.note });
+        log(status === '已確認' ? '確認' : status === '退回' ? '退回' : '改回待確認', { ids: ids, note: note },
+          status + '：' + done.join('、') + (status === '退回' ? '（原因：' + note + '）' : ''));
         return { ok: true, count: n };
+      }
+
+      case 'resubmit': {
+        var rr = null; db.att().forEach(function (r) { if (r['紀錄ID'] === p.id) rr = r; });
+        if (!rr || String(rr['員編']) !== String(u.id)) fail('找不到這筆紀錄');
+        if (rr['確認狀態'] !== '退回') fail('這筆紀錄不是退回狀態');
+        needOpen(c, rr['日期']);
+        rr['員工補充'] = req(p.note, '請填寫補充說明');
+        rr['確認狀態'] = '待確認'; rr['確認人'] = ''; rr['確認時間'] = '';
+        rr['說明'] = buildNote(rr); rr['更新時間'] = stamp; db.saveAtt(rr);
+        log('重新送審', { id: p.id, note: p.note }, md(rr['日期']) + ' 重新送審：' + rr['員工補充']);
+        return { ok: true };
+      }
+
+      case 'confirmLog': {
+        var ymC = p.ym || clock.date.slice(0, 7), who = canView(u) ? (p.id || '') : u.id;
+        var listC = db.att().filter(function (r) {
+          return r['需確認'] === 'Y' && normDate(r['日期']).slice(0, 7) === ymC && (!who || String(r['員編']) === String(who)) && (!p.status || r['確認狀態'] === p.status);
+        }).map(function (r) { var v = rowView(r); v.why = whyOf(r); v.locked = locked(c, v.date); return v; })
+          .sort(function (a, b) { return a.date === b.date ? (a.empId < b.empId ? -1 : 1) : (a.date < b.date ? 1 : -1); });
+        return { ym: ymC, items: listC };
+      }
+
+      case 'setLock': {
+        needView(u);
+        var ld = p.date ? normDate(p.date) : '';
+        if (p.date && !ld) fail('日期不正確');
+        if (ld && ld >= clock.date) fail('只能鎖定今天以前的日期');
+        db.setSetting('已結算至', ld);
+        log('月結鎖定', { date: ld }, ld ? '已結算至 ' + ld + '，這天（含）以前的紀錄不能再修改' : '取消月結鎖定');
+        return { ok: true, lockDate: ld };
+      }
+
+      case 'empList': {
+        needView(u);
+        return { items: db.employees().filter(function (e) { return e['員編']; }).map(function (e) {
+          var role = normRole(e['角色']), self = String(e['員編']) === String(u.id);
+          var canReset = !self && String(e['在職']).toUpperCase() !== 'N' && (isMgr(u) || (u.role === 'admin' && role === 'staff'));
+          var tempOn = !!e['臨時密碼雜湊'] && String(e['臨時密碼期限'] || '') >= stamp;
+          return { id: e['員編'], name: e['姓名'], role: role, roleName: ROLE_NAME[role], mustPunch: mustPunch(e), active: String(e['在職']).toUpperCase() !== 'N',
+            hasPw: !!e['密碼雜湊'], tempOn: tempOn, tempUntil: tempOn ? e['臨時密碼期限'] : '', resetBy: e['重設者'] || '', resetAt: e['重設時間'] || '', canReset: canReset, self: self };
+        }) };
       }
 
       case 'matrix': {
@@ -846,7 +1052,7 @@ var Core = (function () {
         var la = parseFloat(p.lat), lo = parseFloat(p.lng);
         if (isNaN(la) || isNaN(lo)) fail('座標不正確');
         db.setSetting('公司緯度', String(la)); db.setSetting('公司經度', String(lo));
-        log('設定公司座標', { lat: la, lng: lo, acc: p.acc });
+        log('設定公司座標', { lat: la, lng: lo, acc: p.acc }, '公司座標改為 ' + la.toFixed(6) + ', ' + lo.toFixed(6) + '（定位誤差 ±' + Math.round(num(p.acc)) + ' 公尺）');
         return { ok: true };
       }
 
@@ -867,10 +1073,15 @@ var Core = (function () {
       var pendSet = {}; pend.forEach(function (x) { pendSet[x.date] = x.type; });
       var lines = monthDays(ym).map(function (ds) {
         var r = byD[ds], note = r ? (r['說明'] || buildNote(r)) : '';
+        if (r && r['需確認'] === 'Y') {
+          if (r['確認狀態'] === '已確認') note += '（' + r['確認人'] + '已確認）';
+          else if (r['確認狀態'] === '待確認') note += '（待主管確認）';
+        }
         if (!r && hol[ds] && dow(ds) !== 0 && dow(ds) !== 6) note = hol[ds];
         if (pendSet[ds] === 'noRecord') note = '未打卡（尚未說明）';
         var out = r ? (r['下班時間'] ? r['下班時間'] + (r['下班跨日'] === 'Y' ? '(+1)' : '') : (r['上班時間'] && ds < clock.date ? '缺' : '')) : '';
-        return { d: +ds.slice(8), wk: wk(ds), off: isOff(ds, hol), note: note, in: r ? r['上班時間'] : '', out: out,
+        var inT = r ? (r['上班時間'] || (r['下班時間'] && !r['缺打卡原因'] ? '缺' : '')) : '';
+        return { d: +ds.slice(8), wk: wk(ds), off: isOff(ds, hol), note: note, in: inT, out: out,
           late: r ? rowLate(r) : 0, early: r ? rowEarly(r) : 0, ot: r ? num(r['加班分鐘']) : 0, leaveH: r ? rowLeaveH(r) : 0, compH: r ? rowCompH(r) : 0 };
       });
       var hire = normDate(e['到職日']);
@@ -884,7 +1095,7 @@ var Core = (function () {
     handle: handle, cfg: cfg, evalIn: evalIn, evalOut: evalOut, applyIn: applyIn, applyOut: applyOut,
     buildNote: buildNote, statsOf: statsOf, haversine: haversine, normDate: normDate, m2t: m2t, t2m: t2m,
     dAdd: dAdd, wk: wk, rocDate: rocDate, rocMonth: rocMonth, monthDays: monthDays, morningLeaveHours: morningLeaveHours,
-    ATT_COLS: ATT_COLS, LEAVE_TYPES: LEAVE_TYPES, ceil30: ceil30, hrs: hrs
+    ATT_COLS: ATT_COLS, ATT_VISIBLE: ATT_VISIBLE, normRole: normRole, ROLE_NAME: ROLE_NAME, LEAVE_TYPES: LEAVE_TYPES, ceil30: ceil30, hrs: hrs
   };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
@@ -917,7 +1128,9 @@ var Demo = null;
   function curYm() { return S.boot ? S.boot.today.slice(0, 7) : new Date().toISOString().slice(0, 7); }
   function isView() { return S.boot && (S.boot.user.role === 'manager' || S.boot.user.role === 'admin'); }
   function isMgr() { return S.boot && S.boot.user.role === 'manager'; }
-  function roleName(r) { return { manager: 'manager', admin: 'admin', staff: 'staff' }[r] || r; }
+  function roleName(r) { return { manager: '主管', admin: '管理者', staff: '同仁' }[r] || r; }
+  function nowHM() { if (DEMO) return S.boot ? S.boot.time : ''; return new Date().toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Taipei' }); }
+
   function detectMobile() {
     if (DEMO && Demo.device) return Demo.device === 'mobile';
     var ua = navigator.userAgent || '';
@@ -1015,7 +1228,7 @@ var Demo = null;
             w.appendChild(s);
           } else {
             w.appendChild(h('<label class="l">' + esc(L) + '</label>'));
-            var inp = h('<input type="' + f.type + '"' + (f.type === 'number' ? ' step="0.5" min="0"' : '') + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') + '>');
+            var inp = h('<input type="' + f.type + '"' + (f.type === 'number' ? ' step="' + (f.step || 0.5) + '" min="0"' : '') + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') + '>');
             inp.value = vals[f.key] === undefined ? '' : vals[f.key];
             inp.oninput = function () { vals[f.key] = inp.value; if (f.onInput) { f.onInput(vals); refreshDyn(); } };
             w.appendChild(inp);
@@ -1060,13 +1273,18 @@ var Demo = null;
   function m2t(m) { return Core.m2t(m); }
 
   function askRemote(pv) {
+    var unc = pv.uncertain;
+    var opts = (unc ? [{ v: '在公司', t: '我在公司', sub: '例如電腦沒開 WiFi，位置抓不準' }] : []).concat([
+      { v: '公出', t: '公出', sub: '例如在客戶處上課、開會' }, { v: '出差', t: '出差' }, { v: '其他', t: '其他', sub: '例如在家辦公，請在下面說明' }]);
     return askForm({
-      title: '您目前離公司較遠', warn: true,
-      message: '系統偵測您距離公司約 <b>' + fmtDist(pv.dist) + '</b>（打卡範圍 ' + pv.radius + ' 公尺，定位誤差約 ±' + pv.acc + ' 公尺）。<br>請問原因？此筆打卡會標記「遠端」，需由 manager 確認。',
+      title: unc ? '目前定位不夠準確' : '您目前離公司較遠', warn: true,
+      message: unc ? '系統目前無法準確判斷您的位置，請填寫原因。此筆打卡需由主管確認。'
+        : '系統偵測您距離公司約 <b>' + fmtDist(pv.dist) + '</b>（打卡範圍 ' + pv.radius + ' 公尺）。<br>請問原因？此筆打卡會標記「遠端」，需由主管確認。',
       fields: [
-        { key: 'type', type: 'radio', req: true, options: [{ v: '公出', t: '公出', sub: '例如在客戶處上課、開會' }, { v: '出差', t: '出差' }, { v: '其他', t: '其他' }] },
-        { key: 'note', type: 'text', show: function (v) { return !!v.type; }, label: function (v) { return v.type === '公出' ? '公出地點（必填）' : v.type === '出差' ? '出差地點（選填）' : '請說明（必填）'; },
-          req: function (v) { return v.type !== '出差'; }, placeholder: '例如：台達中壢' }
+        { key: 'type', type: 'radio', req: true, options: opts },
+        { key: 'note', type: 'text', show: function (v) { return !!v.type && v.type !== '在公司'; },
+          label: function (v) { return v.type === '公出' ? '公出地點（必填）' : v.type === '出差' ? '出差地點（選填）' : '請說明（必填）'; },
+          req: function (v) { return v.type === '公出' || v.type === '其他'; }, placeholder: '例如：台達中壢、在家辦公' }
       ]
     });
   }
@@ -1114,10 +1332,11 @@ var Demo = null;
   }
   function fakeDbForRules() { var r = S.boot.rules; return { settings: function () { return { '上班時間': r.start, '下班時間': r.end, '午休開始': r.lunchS, '午休結束': r.lunchE }; }, holidays: function () { return []; } }; }
 
-  function askOut(ev, timeStr) {
+  function askOut(ev, timeStr, extra) {
+    extra = extra ? '<div class="small muted" style="margin-top:6px">' + extra + '</div>' : '';
     if (ev.prompt === 'earlyLeave') {
       return askForm({
-        title: '今天比較早離開，原因是？', message: '打卡時間 <b>' + timeStr + '</b>，比班表下班時間 ' + ev.shiftEnd + ' 早 <b>' + ev.earlyMin + ' 分鐘</b>。',
+        title: '今天比較早離開，原因是？', message: '打卡時間 <b>' + timeStr + '</b>，比班表下班時間 ' + ev.shiftEnd + ' 早 <b>' + ev.earlyMin + ' 分鐘</b>。' + extra,
         fields: [
           { key: 'choice', type: 'radio', req: true, options: [{ v: 'leave', t: '下午請假' }, { v: 'comp', t: '使用調休' }, { v: 'early', t: '早退' }, { v: 'other', t: '其他', sub: '例如公司活動' }] },
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.choice === 'leave'; }, req: true },
@@ -1132,12 +1351,21 @@ var Demo = null;
       var msg = ev.holiday ? '今天是假日，上班 <b>' + Math.floor(ev.otMin / 60) + ' 小時 ' + (ev.otMin % 60) + ' 分</b>，整天都算加班。'
         : '您今天比班表晚 <b>' + ev.overMin + ' 分鐘</b>下班（班表 ' + ev.shiftEnd + '，下班後休息 ' + S.boot.rules.otBuffer + ' 分鐘才開始算加班）。';
       return askForm({
-        title: '本日是否有申請加班？', message: msg,
+        title: '本日是否有申請加班？', message: msg + extra,
         fields: [
-          { key: 'choice', type: 'radio', req: true, options: [{ v: 'ot', t: '是，有申請加班', sub: '加班 ' + ev.otMin + ' 分鐘' }, { v: 'stay', t: '否，因個人因素留在辦公室，不申請加班' }] },
+          { key: 'choice', type: 'radio', req: true, options: [{ v: 'ot', t: '是，有申請加班', sub: '系統計算加班 ' + ev.otMin + ' 分鐘' }, { v: 'stay', t: '否，因個人因素留在辦公室，不申請加班' }] },
+          { key: 'otMin', type: 'number', step: 1, label: '加班分鐘', def: String(ev.otMin), show: function (v) { return v.choice === 'ot'; }, req: true,
+            hint: '中間如果有離開（例如吃飯），請扣掉。不可超過系統計算的 ' + ev.otMin + ' 分鐘。' },
           { key: 'reason', type: 'text', label: '加班原因（必填）', show: function (v) { return v.choice === 'ot'; }, req: true },
-          paperField(function (v) { return v.choice === 'ot'; })
-        ]
+          paperField(function (v) { return v.choice === 'ot' && +v.otMin > 0; })
+        ],
+        validate: function (v) {
+          if (v.choice !== 'ot') return '';
+          var n = Number(v.otMin);
+          if (!(n >= 0) || Math.floor(n) !== n) return '加班分鐘請填整數';
+          if (n > ev.otMin) return '加班分鐘不可超過系統計算的 ' + ev.otMin + ' 分';
+          return '';
+        }
       });
     }
     return Promise.resolve({});
@@ -1148,45 +1376,65 @@ var Demo = null;
       (res.time ? '<div class="today-line">' + esc(res.side || '') + '打卡時間：<b>' + esc(res.time) + '</b></div>' : '') +
       (res.note ? '<div class="note" style="margin:10px 0">' + esc(res.note) + '</div>' : '') +
       (res.paper ? '<div class="note warn" style="margin:10px 0">📄 請確認已完成紙本申請（若未完成，請儘快申請）</div>' : '') +
-      (res.needConfirm ? '<div class="small muted">此筆紀錄需由 manager 確認。</div>' : '');
+      (res.needConfirm ? '<div class="small muted">此筆紀錄需由主管確認。</div>' : '') +
+      (!DEMO && !S.mobile && res.logout ? '<div class="small muted" style="margin-top:8px">按「確定」後會自動登出。</div>' : '');
     return alertBox(title || '打卡完成', html);
+  }
+  function afterPunch() {
+    if (!DEMO && !S.mobile) { logout(false, '打卡完成，已自動登出'); return; }
+    return reboot();
   }
 
   /* ---------- 打卡 ---------- */
-  function doPunch() {
+  function doPunch(kind) {
     var loc;
     spin(true, '定位中…');
     getLoc().then(function (l) {
       spin(false); loc = l; S.loc = l; S.locErr = null;
-      return api('preview', { lat: l.lat, lng: l.lng, acc: l.acc, device: 'desktop' });
+      return api('preview', { kind: kind, lat: l.lat, lng: l.lng, acc: l.acc, device: 'desktop' });
     }, function (e) {
-      spin(false); S.locErr = locErrText(e);
-      if (S.locErr === 'DENIED') alertBox('需要允許位置', deniedHelp());
-      else alertBox('抓不到位置', S.locErr + '。請確認電腦的定位已開啟後再試一次。', true);
-      renderPage(); throw quietErr();
+      spin(false); S.locErr = locErrText(e); drawLoc();
+      var denied = S.locErr === 'DENIED';
+      return askForm({ title: '抓不到位置', warn: true, fields: [], okText: '改用補登' + (kind === 'in' ? '上班' : '下班'), cancelText: '稍後再試',
+        message: (denied ? deniedHelp() : esc(S.locErr) + '。') + '<div style="margin-top:10px">可以開啟定位後再試一次；或改用<b>補登' + (kind === 'in' ? '上班' : '下班') + '</b>（需主管確認）。</div>' })
+        .then(function (v) { if (v) (kind === 'in' ? doManualIn : doManualOut)(); throw quietErr(); });
     }).then(function (pv) { return flow(pv); }).catch(showErr);
 
     function flow(pv) {
-      if (pv.mode === 'done') { toast('今天已完成上下班打卡'); return renderPage(); }
+      if (pv.mode === 'dupIn') {
+        return api('punch', { kind: 'in', mode: 'dupIn', lat: loc.lat, lng: loc.lng, acc: loc.acc, device: 'desktop' })
+          .then(function (r) { return alertBox('已有上班紀錄', esc(r.message)); });
+      }
+      if (pv.mode === 'inAfterOut') {
+        return alertBox('今天已有下班卡', '今天已經有下班卡 <b>' + esc(pv.outTime) + '</b>，但沒有上班卡，請補登上班時間。')
+          .then(function () { return doFillIn(pv.date); }).then(afterPunch);
+      }
       var answers = {};
       var step = pv.remote ? askRemote(pv) : Promise.resolve(null);
       return step.then(function (rm) {
         if (pv.remote) { if (!rm) throw quietErr(); answers.remote = rm; }
-        return pv.mode === 'in' ? askIn(pv.ev, pv.time) : askOut(pv.ev, pv.time + (pv.overnight ? '（跨日）' : ''));
+        if (pv.mode === 'in') return askIn(pv.ev, pv.time);
+        if (pv.mode === 'out') return askOut(pv.ev, pv.time + (pv.overnight ? '（跨日）' : ''), pv.again ? '今天已有下班卡 ' + esc(pv.prevOut) + '，這次會以最新時間為準。' : '');
+        return Promise.resolve({});
       }).then(function (a) {
         if (!a) throw quietErr();
         Object.assign(answers, a);
-        return api('punch', { lat: loc.lat, lng: loc.lng, acc: loc.acc, device: 'desktop', mode: pv.mode, ev: pv.ev, answers: answers });
+        return api('punch', { kind: kind, lat: loc.lat, lng: loc.lng, acc: loc.acc, device: 'desktop', mode: pv.mode, ev: pv.ev, answers: answers });
       }).then(function (res) {
         if (res.reprompt) { return alertBox('請重新確認', esc(res.message || '時間已變動')).then(function () { return flow(res.preview); }); }
-        return doneBox(res, res.side + '打卡完成').then(reboot);
+        if (res.needIn) {
+          return alertBox('已記錄下班卡', '已記錄下班時間 <b>' + esc(res.time) + '</b>。<br>今天沒有上班卡，請接著補登上班時間（需主管確認）。')
+            .then(function () { return doFillIn(res.date); }).then(afterPunch);
+        }
+        res.logout = true;
+        return doneBox(res, res.side + '打卡完成').then(afterPunch);
       });
     }
   }
 
   function doManualIn() {
-    askForm({ title: '補登今天的上班卡', message: '忘記打上班卡時使用。補登的紀錄需由 manager 確認。',
-      fields: [{ key: 'time', type: 'time', label: '實際上班時間', req: true }, { key: 'reason', type: 'text', label: '補登原因（必填）', req: true, placeholder: '例如：忘記打卡' }]
+    askForm({ title: '補登今天的上班卡', message: '忘記打上班卡或抓不到位置時使用。補登的紀錄需由主管確認。',
+      fields: [{ key: 'time', type: 'time', label: '實際上班時間', req: true, def: nowHM() }, { key: 'reason', type: 'text', label: '補登原因（必填）', req: true, placeholder: '例如：忘記打卡、抓不到位置' }]
     }).then(function (v) {
       if (!v) throw quietErr();
       return api('evalIn', { time: v.time, device: 'desktop' }).then(function (r) {
@@ -1197,14 +1445,69 @@ var Demo = null;
       });
     }).then(function (res) {
       if (res.reprompt) throw new Error('時間判斷有變動，請重新補登');
-      return doneBox({ paper: res.paper, needConfirm: true }, '補登完成').then(reboot);
+      return doneBox({ paper: res.paper, needConfirm: true, logout: true }, '補登完成').then(afterPunch);
     }).catch(showErr);
   }
 
-  function doCancelOut() {
-    askForm({ title: '取消下班卡', message: '取消後可以重新打下班卡。<b>每天只能取消一次。</b>', fields: [], okText: '確定取消' })
-      .then(function (v) { if (!v) throw quietErr(); return api('cancelOut', {}); })
-      .then(function () { toast('已取消下班卡'); reboot(); }).catch(showErr);
+  function doManualOut() {
+    askForm({ title: '補登下班', message: '抓不到位置時使用。補登的紀錄需由主管確認。',
+      fields: [{ key: 'time', type: 'time', label: '下班時間', req: true, def: nowHM() }, { key: 'reason', type: 'text', label: '補登原因（必填）', req: true, placeholder: '例如：抓不到位置' }]
+    }).then(function (v) {
+      if (!v) throw quietErr();
+      return api('evalManualOut', { time: v.time, device: 'desktop' }).then(function (r) {
+        if (r.needIn) {
+          return api('manualOut', { time: v.time, reason: v.reason, device: 'desktop' }).then(function (res) {
+            return alertBox('已記錄下班卡', '今天沒有上班卡，請接著補登上班時間。').then(function () { return doFillIn(res.date); });
+          }).then(afterPunch);
+        }
+        return askOut(r.ev, r.time).then(function (a) {
+          if (!a) throw quietErr();
+          return api('manualOut', { time: v.time, reason: v.reason, ev: r.ev, answers: a, device: 'desktop' });
+        }).then(function (res) {
+          if (res.reprompt) throw new Error('時間判斷有變動，請重新補登');
+          return doneBox({ paper: res.paper, needConfirm: true, logout: true }, '補登完成').then(afterPunch);
+        });
+      });
+    }).catch(showErr);
+  }
+
+  /* 補登上班（有下班卡、沒有上班卡）：回傳 Promise，不會丟出錯誤 */
+  function doFillIn(date, forced, head) {
+    return askForm({
+      title: '補登上班時間', noCancel: !!forced, extraLink: forced ? '登出' : '', cancelText: '稍後再補',
+      message: '<b>' + esc(date) + '</b> 有下班卡，但沒有上班卡。' + (head || '') + '<br><span class="small muted">請補登實際上班時間，補登的紀錄需由主管確認。</span>',
+      fields: [{ key: 'time', type: 'time', label: '實際上班時間', req: true }, { key: 'reason', type: 'text', label: '補登原因（必填）', req: true, placeholder: '例如：忘記打上班卡' }]
+    }).then(function (v) {
+      if (v === '__extra__') { logout(); throw quietErr(); }
+      if (!v) throw quietErr();
+      return api('evalFillIn', { date: date, time: v.time }).then(function (r1) {
+        return askIn(r1.ev, r1.time).then(function (ansIn) {
+          if (!ansIn) throw quietErr();
+          return api('evalFillOut', { date: date, time: v.time, evIn: r1.ev, ansIn: ansIn }).then(function (r2) {
+            if (r2.reprompt) throw new Error('時間判斷有變動，請重新補登');
+            return askOut(r2.ev, r2.time).then(function (ansOut) {
+              if (!ansOut) throw quietErr();
+              return api('fillIn', { date: date, time: v.time, reason: v.reason, evIn: r1.ev, ansIn: ansIn, evOut: r2.ev, ansOut: ansOut });
+            });
+          });
+        });
+      });
+    }).then(function (res) {
+      if (res.reprompt) throw new Error('時間判斷有變動，請重新補登');
+      return doneBox({ paper: res.paper, note: res.note, needConfirm: true }, '補登完成');
+    }).catch(function (e) { if (e && e.quiet) return; return alertBox('發生問題', esc(e.message), true); });
+  }
+
+  function doEditIn() {
+    api('editInfo', { device: 'desktop' }).then(function (r) {
+      return askIn(r.ev, r.time).then(function (a) {
+        if (!a) throw quietErr();
+        return api('editIn', { device: 'desktop', ev: r.ev, answers: a });
+      });
+    }).then(function (res) {
+      if (res.reprompt) throw new Error('請重新操作一次');
+      return doneBox({ note: res.note || '正常', paper: res.paper, needConfirm: res.needConfirm, logout: true }, '已修改上班的選擇').then(afterPunch);
+    }).catch(showErr);
   }
 
   /* ---------- 缺打卡（強制處理） ---------- */
@@ -1214,7 +1517,9 @@ var Demo = null;
     var it = list[0];
     var head = list.length > 1 ? '（還有 ' + (list.length - 1) + ' 筆待處理）' : '';
     var p;
-    if (it.type === 'noRecord') {
+    if (it.type === 'noIn') {
+      p = doFillIn(it.date, true, head).then(function () { return null; });
+    } else if (it.type === 'noRecord') {
       p = askForm({
         title: '請說明未打卡的原因', noCancel: true, extraLink: '登出',
         message: '<b>' + esc(it.date) + '（' + it.wk + '）</b>沒有打卡紀錄。' + head + '<br><span class="small muted">這是必填項目，填完才能繼續使用。</span>',
@@ -1264,23 +1569,27 @@ var Demo = null;
       '<div class="fld"><label class="l">密碼</label><input type="password" id="lpw" autocomplete="current-password"></div>' +
       '<div class="err" id="lerr"></div><button class="btn" style="width:100%;margin-top:8px" id="lgo">登入</button>' +
       (DEMO ? '<div class="hint" style="margin-top:12px">示範模式：直接按「登入」即可，身分請用上方黃色列切換。</div>' : '') +
+      '<div style="text-align:center;margin-top:14px"><a href="#" id="forgot">忘記密碼？</a></div>' +
       '</div></div>';
     var go = function () {
       var id = document.getElementById('lid').value.trim(), pw = document.getElementById('lpw').value;
       if (!DEMO && (!id || !pw)) { document.getElementById('lerr').textContent = '請輸入員編和密碼'; return; }
       api('login', { id: id, password: pw }).then(function (r) {
         S.token = r.token; ls('sxmc_token', r.token);
+        S.resetInfo = r.resetBy ? { by: r.resetBy, at: r.resetAt } : null;
         if (r.mustChange) return renderChangePw(true);
         reboot();
       }).catch(function (e) { document.getElementById('lerr').textContent = e.message; });
     };
     document.getElementById('lgo').onclick = go;
     document.getElementById('lpw').onkeydown = function (e) { if (e.key === 'Enter') go(); };
+    document.getElementById('forgot').onclick = function (e) { e.preventDefault(); alertBox('忘記密碼', '請聯絡<b>主管</b>幫您重設密碼。<br>主管會給您一組臨時密碼，24 小時內有效，登入後請立刻設定新密碼。'); };
   }
   function renderChangePw(forced) {
     var html = '<div class="login"><div class="card"><h1>' + (forced ? '請先修改密碼' : '修改密碼') + '</h1>' +
       (forced ? '<div class="sub">第一次登入（或密碼被重設）需要設定自己的密碼</div>' : '') +
-      '<div class="fld"><label class="l">目前密碼</label><input type="password" id="p0"></div>' +
+      (forced && S.resetInfo ? '<div class="note warn" style="margin-bottom:10px">您的密碼曾於 ' + esc(S.resetInfo.at) + ' 由 ' + esc(S.resetInfo.by) + ' 重設。如果不是您請他重設的，請告知主管。</div>' : '') +
+      '<div class="fld"><label class="l">' + (forced && S.resetInfo ? '臨時密碼' : '目前密碼') + '</label><input type="password" id="p0"></div>' +
       '<div class="fld"><label class="l">新密碼（至少 6 個字）</label><input type="password" id="p1"></div>' +
       '<div class="fld"><label class="l">再輸入一次新密碼</label><input type="password" id="p2"></div>' +
       '<div class="err" id="perr"></div><button class="btn" style="width:100%" id="pgo">儲存</button>' +
@@ -1292,19 +1601,21 @@ var Demo = null;
       var er = document.getElementById('perr');
       if (b !== c) { er.textContent = '兩次輸入的新密碼不一樣'; return; }
       if (b.length < 6) { er.textContent = '新密碼至少 6 個字'; return; }
-      api('changePassword', { oldPassword: a, newPassword: b }).then(function () { toast('密碼已更新'); reboot(); }).catch(function (e) { er.textContent = e.message; });
+      api('changePassword', { oldPassword: a, newPassword: b }).then(function () { S.resetInfo = null; toast('密碼已更新'); reboot(); }).catch(function (e) { er.textContent = e.message; });
     };
     document.getElementById('pback').onclick = function (e) { e.preventDefault(); if (forced) logout(); else go('home'); };
   }
-  function logout(expired) { S.token = null; S.boot = null; ls('sxmc_token', null); renderLogin(expired ? '登入已過期，請重新登入' : ''); }
+  function logout(expired, msg) { S.token = null; S.boot = null; S.page = null; ls('sxmc_token', null); closeDialogs(); renderLogin(msg || (expired ? '登入已過期，請重新登入' : '')); }
+  function closeDialogs() { var d = document.getElementById('dlgs'); if (d) d.innerHTML = ''; }
 
   /* ---------- 主框架 ---------- */
   function navItems() {
-    var u = S.boot.user, mob = S.mobile, it = [];
+    var mob = S.mobile, it = [];
     it.push({ k: 'home', t: mob ? '今日' : '打卡', ic: mob ? '🏠' : '⏰' });
     it.push({ k: 'records', t: '我的紀錄', ic: '📅' });
     it.push({ k: 'stats', t: '本月統計', ic: '📊' });
     it.push({ k: 'todo', t: '待處理', ic: '📝', badge: myTodoCount() });
+    it.push({ k: 'clog', t: '確認紀錄', ic: '🗂️' });
     if (isView()) {
       it.push({ grp: '管理' });
       it.push({ k: 'board', t: '今日出勤', ic: '👥' });
@@ -1314,15 +1625,17 @@ var Demo = null;
         it.push({ k: 'summary', t: '月統計彙總', ic: '📋' });
         it.push({ k: 'paper', t: '紙本對帳', ic: '📄' });
         it.push({ k: 'distance', t: '打卡距離', ic: '📍' });
-        it.push({ k: 'export', t: '匯出 Excel', ic: '⬇️' });
-        if (isMgr()) it.push({ k: 'settings', t: '系統設定', ic: '⚙️' });
+        it.push({ k: 'export', t: '匯出與月結', ic: '⬇️' });
       }
+      it.push({ k: 'accounts', t: '員工帳號', ic: '🔑' });
+      if (isMgr() && !mob) it.push({ k: 'settings', t: '系統設定', ic: '⚙️' });
     }
     it.push({ grp: '帳號' });
-    it.push({ k: 'password', t: '修改密碼', ic: '🔑' });
+    it.push({ k: 'password', t: '修改密碼', ic: '🔒' });
     return it;
   }
-  function myTodoCount() { return (S.boot.pending || []).length; }
+
+  function myTodoCount() { return (S.boot.pending || []).length + (S.boot.state && S.boot.state.noIn ? 1 : 0); }
 
   function renderShell() {
     S.mobile = detectMobile();
@@ -1335,7 +1648,7 @@ var Demo = null;
     }).join('');
     var bottom = [{ k: 'home', t: '今日', ic: '🏠' }, { k: 'records', t: '紀錄', ic: '📅' }, { k: 'stats', t: '統計', ic: '📊' }, { k: 'todo', t: '待處理', ic: '📝', badge: myTodoCount() }];
     if (isView()) bottom.push({ k: 'manage', t: '管理', ic: '👥', badge: isMgr() ? S.boot.confirmCount : 0 });
-    else bottom.push({ k: 'password', t: '帳號', ic: '🔑' });
+    else bottom.push({ k: 'clog', t: '確認', ic: '🗂️' });
     $app.innerHTML = '<div class="topbar"><div class="brand">SXMC 小夥伴<small>' + (S.mobile ? '手機版' : '') + '</small></div><div class="sp"></div>' +
       '<div class="who">' + esc(u.id + ' ' + u.name) + (S.mobile ? '' : '・' + roleName(u.role)) + '</div><button class="tbtn" id="lo">登出</button></div>' +
       '<div class="layout"><nav class="side">' + side + '</nav><main class="main" id="main"></main></div>' +
@@ -1347,7 +1660,7 @@ var Demo = null;
   function markNav() {
     Array.prototype.forEach.call($app.querySelectorAll('[data-k]'), function (a) {
       var k = a.getAttribute('data-k');
-      var on = k === S.page || (k === 'manage' && ['manage', 'board', 'confirm'].indexOf(S.page) >= 0);
+      var on = k === S.page || (k === 'manage' && ['manage', 'board', 'confirm', 'clog', 'accounts', 'password'].indexOf(S.page) >= 0);
       a.classList.toggle('on', on);
     });
   }
@@ -1366,8 +1679,9 @@ var Demo = null;
   function renderPage() {
     if (!S.boot) return;
     var p = S.page;
-    var fn = { home: S.mobile ? pgToday : pgPunch, records: pgRecords, stats: pgStats, todo: pgTodo, board: pgBoard, confirm: pgConfirm, manage: pgManage,
-      matrix: pgMatrix, summary: pgSummary, paper: pgPaper, distance: pgDistance, export: pgExport, settings: pgSettings, password: function () { renderChangePw(false); } }[p] || pgPunch;
+    var fn = { home: S.mobile ? pgToday : pgPunch, records: pgRecords, stats: pgStats, todo: pgTodo, clog: pgClog, board: pgBoard, confirm: pgConfirm, manage: pgManage,
+      matrix: pgMatrix, summary: pgSummary, paper: pgPaper, distance: pgDistance, export: pgExport, settings: pgSettings, accounts: pgAccounts,
+      password: function () { renderChangePw(false); } }[p] || (S.mobile ? pgToday : pgPunch);
     fn();
   }
 
@@ -1377,32 +1691,34 @@ var Demo = null;
   /* ---------- 頁面：打卡（電腦） ---------- */
   var clockTimer = null;
   function pgPunch() {
-    var b = S.boot, st = b.state, u = b.user;
-    var stateLine = '', btn = '', links = '';
-    if (st.mode === 'in') {
-      btn = '<button class="btn big" id="pbtn">上班打卡</button>';
-      links = '<a id="lnkManual">忘記打上班卡？補登</a>';
-    } else if (st.mode === 'out') {
-      stateLine = '<div class="today-line">' + (st.overnight ? '昨天' : '今天') + '上班：<b>' + esc(st.in) + '</b>　班表下班：<b>' + esc(st.shiftEnd || '—') + '</b></div>';
-      btn = '<button class="btn big" id="pbtn" style="background:#2C5282">下班打卡</button>';
-    } else {
-      stateLine = '<div class="today-line">今天上班 <b>' + esc(st.in) + '</b>　下班 <b>' + esc(st.out) + '</b></div>';
-      btn = '<button class="btn big" disabled>今日已完成 ✓</button>';
-      if (st.canCancel) links = '<a id="lnkCancel">取消下班卡（每天限一次）</a>';
-    }
-    if (!u.mustPunch) stateLine += '<div class="small muted">您不需要每天打卡，打卡功能可用來測試。</div>';
+    var b = S.boot, st = b.state, u = b.user, lines = '', links = [];
+    if (st.absence) lines += '<div class="today-line">今天已登記為「<b>' + esc(st.absence) + '</b>」，不需要打卡。</div>';
+    if (st.overnight) lines += '<div class="note" style="margin:6px 0">昨天（' + esc(st.overnight.date.slice(5)) + '）上班 ' + esc(st.overnight.in) + (st.overnight.out ? '，下班 ' + esc(st.overnight.out) : '，還沒打下班卡') + '。現在按「下班打卡」會算在昨天。</div>';
+    if (st.in) lines += '<div class="today-line">今天上班：<b>' + esc(st.in) + '</b>' + (st.shiftEnd ? '　班表下班：<b>' + esc(st.shiftEnd) + '</b>' : '') +
+      (st.out ? '　已打下班：<b>' + esc(st.out) + '</b>' : '') + '</div>' + (st.out ? '<div class="small muted">再按「下班打卡」會以最新的時間為準。</div>' : '');
+    if (st.noIn) lines += '<div class="note warn" style="margin:8px auto;max-width:560px">今天有下班卡 <b>' + esc(st.out) + '</b>，但沒有上班卡。<br><a href="#" id="lnkFill">補登上班時間</a></div>';
+    if (!st.in && !st.noIn && !st.absence) links.push('<a id="lnkManual">忘記打上班卡？補登</a>');
+    if (st.editUntil) links.push('<a id="lnkEdit">修改今天上班的選擇（' + esc(st.editUntil) + ' 前）</a>');
+    if (!u.mustPunch) lines += '<div class="small muted">您不需要每天打卡，打卡功能可用來測試。</div>';
     var holiday = b.holiday ? '<div><span class="tag pink">今天是' + esc(b.holiday) + '，上班整天都算加班</span></div>' : '';
     setMain('<h1>打卡</h1><div class="card punch">' +
       '<div class="clock" id="clk">--:--:--</div><div class="date">' + esc(b.today) + '（' + b.wk + '）</div>' + holiday +
-      '<div id="locbox"></div>' + stateLine + '<div style="margin-top:14px">' + btn + '</div><div class="links">' + links + '</div></div>' +
-      '<div class="card small muted">正常班 ' + b.rules.start + '–' + b.rules.end + '（含午休 1 小時）。' +
-      '09:00（含）以前到會詢問提早到或調整班；' + b.rules.start + ' 以後到會詢問原因；遲到 ' + b.rules.grace + ' 分鐘內不扣薪但記次數。' +
-      '下班超過班表 ' + b.rules.otBuffer + ' 分鐘會詢問是否加班。打卡時間以伺服器時間為準。</div>');
-    var pb = document.getElementById('pbtn'); if (pb && !pb.disabled) pb.onclick = doPunch;
+      '<div id="locbox"></div>' + lines +
+      '<div style="margin-top:16px;display:flex;gap:16px;justify-content:center;flex-wrap:wrap">' +
+      '<button class="btn big" id="pIn"' + (st.absence ? ' disabled' : '') + '>上班打卡</button>' +
+      '<button class="btn big" id="pOut" style="background:#2C5282"' + (st.absence ? ' disabled' : '') + '>下班打卡</button></div>' +
+      '<div class="links">' + links.join('') + '</div></div>' +
+      '<div class="card small muted">上班以當天最早一次為準，下班以最後一次為準。正常班 ' + b.rules.start + '–' + b.rules.end + '（含午休 1 小時）；' +
+      b.rules.start + ' 以後到會詢問原因，遲到 ' + b.rules.grace + ' 分鐘內不扣薪但記次數；下班超過班表 ' + b.rules.otBuffer + ' 分鐘會詢問是否加班。' +
+      '打卡完成後會自動登出；閒置 ' + b.rules.idleMin + ' 分鐘也會自動登出。</div>');
+    var bi = document.getElementById('pIn'); if (bi && !bi.disabled) bi.onclick = function () { doPunch('in'); };
+    var bo = document.getElementById('pOut'); if (bo && !bo.disabled) bo.onclick = function () { doPunch('out'); };
     var lm = document.getElementById('lnkManual'); if (lm) lm.onclick = doManualIn;
-    var lc = document.getElementById('lnkCancel'); if (lc) lc.onclick = doCancelOut;
+    var le = document.getElementById('lnkEdit'); if (le) le.onclick = doEditIn;
+    var lf = document.getElementById('lnkFill'); if (lf) lf.onclick = function (e) { e.preventDefault(); doFillIn(b.today).then(reboot); };
     tickClock(); drawLoc(); refreshLoc();
   }
+
   function tickClock() {
     clearInterval(clockTimer);
     var f = function () {
@@ -1418,43 +1734,52 @@ var Demo = null;
     if (S.locErr) { el.innerHTML = '<div class="loc bad">📍 ' + esc(S.locErr) + ' <button id="rl">重新定位</button></div>'; }
     else if (!S.loc) el.innerHTML = '<div class="loc wait">📍 定位中…</div>';
     else {
-      var o = S.boot.office, d = Core.haversine(S.loc.lat, S.loc.lng, o.lat, o.lng), ok = d <= o.radius;
-      el.innerHTML = '<div class="loc ' + (ok ? 'ok' : 'warn') + '">📍 距離公司約 <b>' + fmtDist(d) + '</b>（誤差 ±' + S.loc.acc + ' 公尺）' +
-        (ok ? '　✓ 在公司範圍內' : '　⚠️ 超出 ' + o.radius + ' 公尺，打卡時需填原因') + ' <button id="rl">重新定位</button></div>';
+      var o = S.boot.office, d = Core.haversine(S.loc.lat, S.loc.lng, o.lat, o.lng);
+      if (S.loc.acc > o.radius) el.innerHTML = '<div class="loc warn">📍 目前定位不夠準確，打卡時可能需要填寫原因 <button id="rl">重新定位</button></div>';
+      else {
+        var ok = d <= o.radius;
+        el.innerHTML = '<div class="loc ' + (ok ? 'ok' : 'warn') + '">📍 距離公司約 <b>' + fmtDist(d) + '</b>' +
+          (ok ? '　✓ 在公司範圍內' : '　⚠️ 超出 ' + o.radius + ' 公尺，打卡時需填原因') + ' <button id="rl">重新定位</button></div>';
+      }
     }
     var rl = document.getElementById('rl'); if (rl) rl.onclick = function () { S.loc = null; S.locErr = null; drawLoc(); refreshLoc(); };
   }
+
   function refreshLoc() {
     getLoc().then(function (l) { S.loc = l; S.locErr = null; drawLoc(); }, function (e) { S.locErr = locErrText(e); drawLoc(); });
   }
 
   /* ---------- 頁面：今日（手機） ---------- */
   function pgToday() {
-    var b = S.boot, st = b.state, u = b.user;
-    var status, cls = '';
-    if (st.mode === 'in') status = u.mustPunch ? (b.holiday ? '今天是' + b.holiday : '尚未打上班卡') : '今天沒有打卡紀錄';
-    else if (st.mode === 'out') status = '上班中';
-    else status = '今日已完成 ✓';
+    var b = S.boot, st = b.state, u = b.user, status;
+    if (st.absence) status = '已登記：' + st.absence;
+    else if (st.noIn) status = '缺上班卡';
+    else if (st.in && st.out) status = '已打下班卡 ✓';
+    else if (st.in) status = '上班中';
+    else status = u.mustPunch ? (b.holiday ? '今天是' + b.holiday : '尚未打上班卡') : '今天沒有打卡紀錄';
     var kv = '<div class="kv"><div>日期</div><div>' + esc(b.today) + '（' + b.wk + '）</div>' +
       (st.in ? '<div>上班</div><div><b>' + esc(st.in) + '</b></div>' : '') +
-      (st.mode === 'out' ? '<div>班表下班</div><div>' + esc(st.shiftEnd || '—') + '</div>' : '') +
-      (st.out ? '<div>下班</div><div><b>' + esc(st.out) + '</b></div>' : '') + '</div>';
-    var html = '<h1>今日</h1><div class="card"><div class="muted small">今日狀態</div><div class="status-big">' + status + '</div>' + kv + '</div>' +
+      (st.in && !st.out ? '<div>班表下班</div><div>' + esc(st.shiftEnd || '—') + '</div>' : '') +
+      (st.out ? '<div>下班</div><div><b>' + esc(st.out) + '</b></div>' : '') +
+      (st.note ? '<div>說明</div><div class="small">' + esc(st.note) + '</div>' : '') + '</div>';
+    var html = '<h1>今日</h1><div class="card"><div class="muted small">今日狀態</div><div class="status-big">' + esc(status) + '</div>' + kv + '</div>' +
       '<div class="note">📱 手機只能查詢，<b>打卡請使用公司電腦</b>。</div>';
     if (isView()) html += '<h2>管理</h2><div class="row"><a class="btn ghost" href="#" id="gB">👥 今日出勤</a>' + (isMgr() ? '<a class="btn ghost" href="#" id="gC">✔️ 待確認' + (b.confirmCount ? ' <span class="badge">' + b.confirmCount + '</span>' : '') + '</a>' : '') + '</div>';
     setMain(html);
     var gb = document.getElementById('gB'); if (gb) gb.onclick = function (e) { e.preventDefault(); go('board'); };
     var gc = document.getElementById('gC'); if (gc) gc.onclick = function (e) { e.preventDefault(); go('confirm'); };
   }
+
   function pgManage() {
     var b = S.boot;
-    setMain('<h1>管理</h1><div class="card"><a class="btn ghost" href="#" id="gB" style="width:100%;margin-bottom:10px">👥 今日出勤</a>' +
-      (isMgr() ? '<a class="btn ghost" href="#" id="gC" style="width:100%;margin-bottom:10px">✔️ 待確認' + (b.confirmCount ? ' <span class="badge">' + b.confirmCount + '</span>' : '') + '</a>' : '') +
-      '<a class="btn ghost" href="#" id="gP" style="width:100%">🔑 修改密碼</a></div>' +
+    function btn(id, t) { return '<a class="btn ghost" href="#" id="' + id + '" style="width:100%;margin-bottom:10px">' + t + '</a>'; }
+    setMain('<h1>管理</h1><div class="card">' + btn('gB', '👥 今日出勤') +
+      (isMgr() ? btn('gC', '✔️ 待確認' + (b.confirmCount ? ' <span class="badge">' + b.confirmCount + '</span>' : '')) : '') +
+      btn('gL', '🗂️ 確認紀錄') + btn('gA', '🔑 員工帳號') + btn('gP', '🔒 修改密碼') + '</div>' +
       '<div class="note small">月出勤總表、月統計彙總、紙本對帳、匯出 Excel 請用電腦查看。</div>');
-    document.getElementById('gB').onclick = function (e) { e.preventDefault(); go('board'); };
-    var gc = document.getElementById('gC'); if (gc) gc.onclick = function (e) { e.preventDefault(); go('confirm'); };
-    document.getElementById('gP').onclick = function (e) { e.preventDefault(); go('password'); };
+    [['gB', 'board'], ['gC', 'confirm'], ['gL', 'clog'], ['gA', 'accounts'], ['gP', 'password']].forEach(function (x) {
+      var el = document.getElementById(x[0]); if (el) el.onclick = function (e) { e.preventDefault(); go(x[1]); };
+    });
   }
 
   /* ---------- 頁面：我的紀錄 ---------- */
@@ -1502,14 +1827,14 @@ var Demo = null;
     }).catch(showErr);
   }
   var empCache = null;
-  function fillEmpSelect(elId, cur, cb) {
+  function fillEmpSelect(elId, cur, cb, allLabel) {
     var el = document.getElementById(elId); if (!el) return;
     var draw = function (list) {
-      el.innerHTML = '<option value="">（我自己）</option>' + list.map(function (e) { return '<option value="' + esc(e.id) + '"' + (String(cur) === String(e.id) ? ' selected' : '') + '>' + esc(e.id + ' ' + e.name) + '</option>'; }).join('');
+      el.innerHTML = '<option value="">' + (allLabel || '（我自己）') + '</option>' + list.map(function (e) { return '<option value="' + esc(e.id) + '"' + (String(cur) === String(e.id) ? ' selected' : '') + '>' + esc(e.id + ' ' + e.name) + '</option>'; }).join('');
       el.onchange = function () { cb(el.value); };
     };
-    if (empCache) return draw(empCache);
-    api('board', {}, { quiet: true }).then(function (r) { empCache = r.list.filter(function (e) { return String(e.id) !== String(S.boot.user.id); }); draw(empCache); });
+    if (empCache) return draw(allLabel ? empCache : empCache.filter(function (e) { return String(e.id) !== String(S.boot.user.id); }));
+    api('board', {}, { quiet: true }).then(function (r) { empCache = r.list; draw(allLabel ? empCache : empCache.filter(function (e) { return String(e.id) !== String(S.boot.user.id); })); });
   }
 
   /* ---------- 頁面：本月統計 ---------- */
@@ -1540,15 +1865,122 @@ var Demo = null;
   function pgTodo() {
     var b = S.boot;
     setMain('<h1>待處理</h1><div class="empty">載入中…</div>');
-    api('myMonth', { ym: curYm() }, { quiet: true }).then(function (r) {
-      var pend = b.pending.map(function (x) { return '<div class="rec"><div class="h"><span>' + x.date + '（' + x.wk + '）</span><span class="tag bad">' + (x.type === 'noOut' ? '缺下班卡' : '未打卡') + '</span></div></div>'; }).join('');
-      var mine = r.days.filter(function (d) { return d.confirm === '待確認' || d.confirm === '退回'; }).map(function (d) {
-        return '<div class="rec"><div class="h"><span>' + d.date + '（' + d.wk + '）</span>' + confirmTag(d.confirm) + '</div><div class="ds">' + esc(d.note) + '</div></div>';
+    var ym = curYm(), prev = (function () { var d = new Date(ym + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
+    Promise.all([api('confirmLog', { ym: ym, status: '退回' }, { quiet: true }), api('confirmLog', { ym: prev, status: '退回' }, { quiet: true })]).then(function (rs) {
+      var back = rs[0].items.concat(rs[1].items).filter(function (x) { return String(x.empId) === String(b.user.id); });
+      var typeName = { noOut: '缺下班卡', noIn: '缺上班卡', noRecord: '未打卡' };
+      var pend = b.pending.map(function (x) { return '<div class="rec"><div class="h"><span>' + x.date + '（' + x.wk + '）</span><span class="tag bad">' + typeName[x.type] + '</span></div></div>'; }).join('');
+      if (b.state.noIn) pend += '<div class="rec"><div class="h"><span>今天 ' + b.today + '</span><span class="tag bad">缺上班卡</span></div>' + (S.mobile ? '<div class="ds">請用電腦補登上班時間</div>' : '<a href="#" id="fillToday">補登上班時間</a>') + '</div>';
+      var backHtml = back.map(function (x) {
+        return '<div class="rec"><div class="h"><span>' + x.date + '（' + x.wk + '）' + esc(x.why) + '</span><span class="tag bad">退回</span></div>' +
+          '<div class="ds">退回原因：' + esc(x.confirmNote || '') + '（' + esc(x.confirmBy || '') + '）</div><div class="ds">' + esc(x.note) + '</div>' +
+          (x.locked ? '<div class="ds">此月份已月結鎖定</div>' : '<button class="btn ghost" style="margin-top:8px" data-re="' + esc(x.id) + '">補充說明並重新送審</button>') + '</div>';
       }).join('');
-      setMain('<h1>待處理</h1><h2>缺打卡</h2>' + (pend ? pend + '<button class="btn" id="doP">現在處理</button>' : '<div class="note ok">沒有需要補填的日期 👍</div>') +
-        '<h2>我的紀錄確認狀態（本月）</h2>' + (mine || '<div class="empty">沒有待確認或被退回的紀錄</div>') +
-        '<div class="hint">被退回的紀錄，請直接與 manager 聯絡。</div>');
+      setMain('<h1>待處理</h1><h2>缺打卡</h2>' + (b.pending.length ? pend + '<button class="btn" id="doP">現在處理</button>' : (pend || '<div class="note ok">沒有需要補填的日期 👍</div>')) +
+        '<h2>被退回的紀錄</h2>' + (backHtml || '<div class="empty">沒有被退回的紀錄</div>') +
+        '<div class="hint">所有需要確認的紀錄，可以到「確認紀錄」查看。</div>');
       var dp = document.getElementById('doP'); if (dp) dp.onclick = function () { handlePending().then(function () { renderShell(); markNav(); renderPage(); }); };
+      var ft = document.getElementById('fillToday'); if (ft) ft.onclick = function (e) { e.preventDefault(); doFillIn(b.today).then(reboot); };
+      bindResubmit();
+    }).catch(showErr);
+  }
+  function bindResubmit() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-re]'), function (bt) {
+      bt.onclick = function () {
+        askForm({ title: '補充說明並重新送審', message: '補充後，這筆紀錄會回到「待確認」，由主管再次確認。', fields: [{ key: 'note', type: 'text', label: '補充說明（必填）', req: true }] })
+          .then(function (v) { if (!v) throw quietErr(); return api('resubmit', { id: bt.getAttribute('data-re'), note: v.note }); })
+          .then(function () { toast('已重新送審'); reboot(); }).catch(showErr);
+      };
+    });
+  }
+
+  /* ---------- 頁面：確認紀錄 ---------- */
+  function pgClog() {
+    var ym = S.param.ym || curYm(), id = S.param.id || '', status = S.param.status || '';
+    setMain('<h1>確認紀錄</h1><div class="empty">載入中…</div>');
+    api('confirmLog', { ym: ym, id: id, status: status }, { quiet: true }).then(function (r) {
+      var me = String(S.boot.user.id);
+      var tool = '<div class="toolbar">' + monthPicker('ymL', ym) +
+        '<select id="stL">' + ['', '待確認', '已確認', '退回'].map(function (x) { return '<option value="' + x + '"' + (x === status ? ' selected' : '') + '>' + (x || '全部狀態') + '</option>'; }).join('') + '</select>' +
+        (isView() ? '<select id="empL"></select>' : '') + '</div>';
+      function acts(x) {
+        if (x.locked) return '<span class="small muted">已月結</span>';
+        if (isMgr() && String(x.empId) !== me) {
+          var b = [];
+          if (x.confirm !== '已確認') b.push('<button class="btn green" data-st="已確認" data-id="' + esc(x.id) + '">確認</button>');
+          if (x.confirm !== '退回') b.push('<button class="btn ghost" data-st="退回" data-id="' + esc(x.id) + '">退回</button>');
+          if (x.confirm !== '待確認') b.push('<button class="btn ghost" data-st="待確認" data-id="' + esc(x.id) + '">改回待確認</button>');
+          return '<div style="display:flex;gap:6px;flex-wrap:wrap">' + b.join('') + '</div>';
+        }
+        if (String(x.empId) === me && x.confirm === '退回') return '<button class="btn ghost" data-re="' + esc(x.id) + '">重新送審</button>';
+        return '';
+      }
+      function who(x) { return x.confirm === '待確認' ? '' : esc(x.confirmBy || '') + (x.confirmAt ? '<div class="small muted">' + esc(x.confirmAt.slice(5)) + '</div>' : ''); }
+      var body;
+      if (!r.items.length) body = '<div class="empty">這個月沒有需要確認的紀錄</div>';
+      else if (S.mobile) body = r.items.map(function (x) {
+        return '<div class="rec"><div class="h"><span>' + x.date.slice(5).replace('-', '/') + '（' + x.wk + '）' + esc(x.empId + ' ' + x.name) + '</span>' + confirmTag(x.confirm) + '</div>' +
+          '<div class="ds"><span class="tag warn">' + esc(x.why) + '</span> ' + esc(x.note) + '</div>' +
+          (x.confirm !== '待確認' ? '<div class="ds">' + esc(x.confirmBy) + ' ' + esc((x.confirmAt || '').slice(5)) + (x.confirmNote ? '：' + esc(x.confirmNote) : '') + '</div>' : '') +
+          '<div style="margin-top:8px">' + acts(x) + '</div></div>';
+      }).join('');
+      else body = '<div class="tw"><table class="t"><thead><tr><th>日期</th><th>員工</th><th>項目</th><th>上班／下班</th><th>說明</th><th>狀態</th><th>確認人</th><th>退回原因</th><th></th></tr></thead><tbody>' +
+        r.items.map(function (x) {
+          return '<tr><td>' + x.date.slice(5).replace('-', '/') + '（' + x.wk + '）</td><td>' + esc(x.empId + ' ' + x.name) + '</td><td>' + esc(x.why) + '</td>' +
+            '<td>' + esc(x.in || '—') + ' → ' + esc(x.out || '—') + '</td><td class="small">' + esc(x.note) + '</td><td>' + confirmTag(x.confirm) + '</td>' +
+            '<td>' + who(x) + '</td><td class="small">' + esc(x.confirm === '退回' ? x.confirmNote : '') + '</td><td>' + acts(x) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      setMain('<h1>確認紀錄</h1>' + tool + body + '<div class="hint">需要確認的項目：調整班、遠端打卡、定位不準、補登、缺打卡說明。' + (isMgr() ? '主管可以改變已確認或已退回的紀錄。' : '') + '</div>');
+      onMonth('ymL', function (v) { go('clog', { ym: v, id: id, status: status }); });
+      document.getElementById('stL').onchange = function () { go('clog', { ym: ym, id: id, status: this.value }); };
+      if (isView()) fillEmpSelect('empL', id, function (v) { go('clog', { ym: ym, id: v, status: status }); }, '（全部員工）');
+      Array.prototype.forEach.call(document.querySelectorAll('[data-st]'), function (bt) {
+        bt.onclick = function () {
+          var st = bt.getAttribute('data-st');
+          var ask = st === '退回' ? askForm({ title: '退回原因', fields: [{ key: 'note', type: 'text', label: '退回原因（必填，員工會看到）', req: true }] }) : Promise.resolve({});
+          ask.then(function (v) { if (!v) throw quietErr(); return api('setConfirm', { ids: [bt.getAttribute('data-id')], status: st, note: v.note || '' }); })
+            .then(function () { toast('已更新為「' + st + '」'); return api('bootstrap', {}, { quiet: true }); })
+            .then(function (b2) { S.boot = b2; renderShell(); markNav(); renderPage(); }).catch(showErr);
+        };
+      });
+      bindResubmit();
+    }).catch(showErr);
+  }
+
+  /* ---------- 頁面：員工帳號 ---------- */
+  function pgAccounts() {
+    setMain('<h1>員工帳號</h1><div class="empty">載入中…</div>');
+    api('empList', {}, { quiet: true }).then(function (r) {
+      function stat(x) {
+        if (!x.active) return '<span class="tag gray">離職</span>';
+        if (x.tempOn) return '<span class="tag warn">臨時密碼有效到 ' + esc(x.tempUntil.slice(5)) + '</span>';
+        if (!x.hasPw) return '<span class="tag gray">使用預設密碼</span>';
+        return '<span class="tag ok">已設定密碼</span>';
+      }
+      function btn(x) { return x.canReset ? '<button class="btn ghost" data-rp="' + esc(x.id) + '" data-nm="' + esc(x.name) + '">重設密碼</button>' : (x.self ? '<span class="small muted">自己請用「修改密碼」</span>' : ''); }
+      var body = S.mobile ? r.items.map(function (x) {
+        return '<div class="rec"><div class="h"><span>' + esc(x.id + ' ' + x.name) + '・' + esc(x.roleName) + '</span>' + stat(x) + '</div>' +
+          (x.resetBy ? '<div class="ds">上次重設：' + esc(x.resetAt) + '（' + esc(x.resetBy) + '）</div>' : '') + '<div style="margin-top:8px">' + btn(x) + '</div></div>';
+      }).join('') : '<div class="tw"><table class="t"><thead><tr><th>員編</th><th>姓名</th><th>角色</th><th>密碼狀態</th><th>上次重設</th><th></th></tr></thead><tbody>' +
+        r.items.map(function (x) {
+          return '<tr><td>' + esc(x.id) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.roleName) + '</td><td>' + stat(x) + '</td>' +
+            '<td class="small">' + (x.resetBy ? esc(x.resetAt) + '（' + esc(x.resetBy) + '）' : '') + '</td><td>' + btn(x) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      setMain('<h1>員工帳號</h1>' + body + '<div class="hint">' + (isMgr() ? '主管可以重設所有人的密碼（不含自己）。' : '管理者可以重設同仁的密碼。') +
+        '重設後會產生一組 6 位數臨時密碼，24 小時內有效，對方登入後要立刻設定新密碼。新增員工、修改角色請在試算表「員工」分頁操作。</div>');
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rp]'), function (bt) {
+        bt.onclick = function () {
+          var nm = bt.getAttribute('data-nm');
+          askForm({ title: '重設密碼', message: '確定要重設 <b>' + esc(nm) + '</b> 的密碼嗎？<br>他原本的密碼會立刻失效。', fields: [], okText: '確定重設' })
+            .then(function (v) { if (!v) throw quietErr(); return api('resetPassword', { id: bt.getAttribute('data-rp') }); })
+            .then(function (res) {
+              return alertBox('臨時密碼', '<div style="text-align:center"><div class="muted">' + esc(res.name) + ' 的臨時密碼</div>' +
+                '<div style="font-size:44px;font-weight:700;letter-spacing:8px;color:var(--blue);margin:8px 0">' + esc(res.temp) + '</div>' +
+                '<div class="small muted">有效到 ' + esc(res.until) + '</div></div>' +
+                '<div class="note warn" style="margin-top:12px">這組密碼<b>只會顯示這一次</b>，請直接轉告本人。</div>', false, '我已記下');
+            }).then(pgAccounts).catch(showErr);
+        };
+      });
     }).catch(showErr);
   }
 
@@ -1557,6 +1989,7 @@ var Demo = null;
     setMain('<h1>今日出勤</h1><div class="empty">載入中…</div>');
     api('board', {}, { quiet: true }).then(function (r) {
       function stTag(e) {
+        if (e.noIn) return '<span class="tag bad">缺上班卡</span>';
         if (!e.in) return e.mustPunch ? (r.holiday ? '<span class="tag gray">休假日</span>' : '<span class="tag bad">未打卡</span>') : '<span class="tag gray">不需打卡</span>';
         if (!e.out) return '<span class="tag ok">上班中</span>';
         return '<span class="tag gray">已下班</span>';
@@ -1688,10 +2121,15 @@ var Demo = null;
 
   /* ---------- 頁面：匯出 ---------- */
   function pgExport() {
-    var ym = S.param.ym || curYm();
-    setMain('<h1>匯出 Excel</h1><div class="card"><div class="fld"><label class="l">月份</label>' + monthPicker('ymX', ym) + '</div>' +
-      '<p class="muted">檔案格式：一人一頁（需打卡的員工），另附「總表」。欄位：日期、星期、說明、打卡上班、打卡下班、遲到、早退、加班、請假、調休，最下方有合計與特殊事項欄。</p>' +
-      '<button class="btn" id="bX">⬇️ 下載 Excel</button></div>');
+    var ym = S.param.ym || curYm(), lk = S.boot.lockDate || '';
+    setMain('<h1>匯出與月結</h1><div class="card"><h2 style="margin-top:0">匯出 Excel</h2><div class="fld"><label class="l">月份</label>' + monthPicker('ymX', ym) + '</div>' +
+      '<p class="muted">檔案格式：一人一頁（需打卡的員工），另附「總表」。欄位：日期、星期、說明（含主管確認狀態）、打卡上班、打卡下班、遲到、早退、加班、請假、調休，最下方有合計與特殊事項欄。</p>' +
+      '<button class="btn" id="bX">⬇️ 下載 Excel</button></div>' +
+      '<div class="card"><h2 style="margin-top:0">月結鎖定</h2>' +
+      '<p>目前：' + (lk ? '<b>已結算至 ' + esc(lk) + '</b>，這天（含）以前的紀錄不能再補登、修改或確認。' : '<b>尚未鎖定</b>') + '</p>' +
+      '<div class="fld"><label class="l">已結算至</label><input type="text" id="lkD" placeholder="例如 2026-11-30" value="' + esc(lk) + '"></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="bLk">設定月結</button>' + (lk ? '<button class="btn ghost" id="bUnlk">取消鎖定</button>' : '') + '</div>' +
+      '<div class="hint">建議流程：月初先在「確認紀錄」確認完上個月的待確認項目 → 匯出 Excel 交給會計 → 設定月結到上個月最後一天。</div></div>');
     document.getElementById('bX').onclick = function () {
       var v = document.getElementById('ymX').value || ym;
       if (DEMO) return alertBox('示範模式', '示範模式無法匯出。正式上線後，這裡會下載 Excel 檔（一人一頁）。');
@@ -1703,6 +2141,17 @@ var Demo = null;
         setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
       }).catch(showErr);
     };
+    function setLk(d) {
+      api('setLock', { date: d }).then(function () { toast(d ? '已設定月結到 ' + d : '已取消月結鎖定'); return api('bootstrap', {}, { quiet: true }); })
+        .then(function (b2) { S.boot = b2; pgExport(); }).catch(showErr);
+    }
+    document.getElementById('bLk').onclick = function () {
+      var d = document.getElementById('lkD').value.trim();
+      if (!/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}$/.test(d)) return toast('請輸入日期，例如 2026-11-30');
+      askForm({ title: '設定月結', message: '確定要鎖定到 <b>' + esc(d) + '</b>？<br>這天（含）以前的紀錄將不能再補登、修改或確認。', fields: [], okText: '確定鎖定' })
+        .then(function (v) { if (v) setLk(d); });
+    };
+    var ul = document.getElementById('bUnlk'); if (ul) ul.onclick = function () { setLk(''); };
   }
 
   /* ---------- 頁面：系統設定 ---------- */
@@ -1728,6 +2177,13 @@ var Demo = null;
 
   /* ---------- 啟動 ---------- */
   function start() {
+    S.lastAct = Date.now();
+    ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'].forEach(function (ev) { document.addEventListener(ev, function () { S.lastAct = Date.now(); }, { passive: true }); });
+    setInterval(function () {
+      if (!S.token || !S.boot || S.mobile || DEMO) return;
+      var lim = (S.boot.rules.idleMin || 10) * 60000;
+      if (Date.now() - S.lastAct > lim) logout(false, '閒置超過 ' + S.boot.rules.idleMin + ' 分鐘，已自動登出');
+    }, 30000);
     if (!DEMO && !API_URL) { $app.innerHTML = '<div class="login"><div class="card"><h1>SXMC 小夥伴</h1><div class="note bad">尚未設定後端網址（API_URL），請聯絡管理者。</div></div></div>'; return; }
     if (DEMO) Demo.init({ onChange: function () { S.page = S.page || 'home'; empCache = null; if (S.token) reboot(); else renderLogin(); }, autoLogin: function (t) { S.token = t; } });
     if (!DEMO) S.token = ls('sxmc_token');
