@@ -1377,11 +1377,10 @@ var Demo = null;
       (res.note ? '<div class="note" style="margin:10px 0">' + esc(res.note) + '</div>' : '') +
       (res.paper ? '<div class="note warn" style="margin:10px 0">📄 請確認已完成紙本申請（若未完成，請儘快申請）</div>' : '') +
       (res.needConfirm ? '<div class="small muted">此筆紀錄需由主管確認。</div>' : '') +
-      (!DEMO && !S.mobile && res.logout ? '<div class="small muted" style="margin-top:8px">按「確定」後會自動登出。</div>' : '');
+      '';
     return alertBox(title || '打卡完成', html);
   }
   function afterPunch() {
-    if (!DEMO && !S.mobile) { logout(false, '打卡完成，已自動登出'); return; }
     return reboot();
   }
 
@@ -1708,9 +1707,7 @@ var Demo = null;
       '<button class="btn big" id="pIn"' + (st.absence ? ' disabled' : '') + '>上班打卡</button>' +
       '<button class="btn big" id="pOut" style="background:#2C5282"' + (st.absence ? ' disabled' : '') + '>下班打卡</button></div>' +
       '<div class="links">' + links.join('') + '</div></div>' +
-      '<div class="card small muted">上班以當天最早一次為準，下班以最後一次為準。正常班 ' + b.rules.start + '–' + b.rules.end + '（含午休 1 小時）；' +
-      b.rules.start + ' 以後到會詢問原因，遲到 ' + b.rules.grace + ' 分鐘內不扣薪但記次數；下班超過班表 ' + b.rules.otBuffer + ' 分鐘會詢問是否加班。' +
-      '打卡完成後會自動登出；閒置 ' + b.rules.idleMin + ' 分鐘也會自動登出。</div>');
+      '');
     var bi = document.getElementById('pIn'); if (bi && !bi.disabled) bi.onclick = function () { doPunch('in'); };
     var bo = document.getElementById('pOut'); if (bo && !bo.disabled) bo.onclick = function () { doPunch('out'); };
     var lm = document.getElementById('lnkManual'); if (lm) lm.onclick = doManualIn;
