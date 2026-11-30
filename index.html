@@ -519,6 +519,7 @@ var Core = (function () {
   function locked(c, ds) { return !!c.lockDate && normDate(ds) <= c.lockDate; }
   function needOpen(c, ds) { if (locked(c, ds)) fail('此日期已月結鎖定，如需修改請聯絡主管'); }
   function mustPunch(e) { return String(e['需打卡']).toUpperCase() === 'Y'; }
+  function punchIds(db) { var o = {}; activeEmps(db).filter(mustPunch).forEach(function (e) { o[String(e['員編'])] = 1; }); return o; }
 
   function pendingMissing(db, emp, clock, c, hol) {
     if (!mustPunch(emp)) return [];
@@ -882,8 +883,9 @@ var Core = (function () {
         canStart: !started && !(tr && tr['上班時間']) && clock.min >= t2m(hd.start) - 60 && clock.min <= t2m(hd.end), canEnd: !!started };
     }
     function paperCount(mine) {
-      var pm = paperMap(db), n = 0;
+      var pm = paperMap(db), n = 0, pi = punchIds(db);
       db.att().forEach(function (r) {
+        if (!pi[String(r['員編'])]) return;
         if (mine && String(r['員編']) !== String(u.id)) return;
         if (locked(c, r['日期'])) return;
         paperItems(r).forEach(function (it) { if (itemStatus(pm, r, it) === '待核准') n++; });
@@ -1216,7 +1218,7 @@ var Core = (function () {
       case 'matrix': {
         needView(u);
         var ym9 = p.ym || clock.date.slice(0, 7), days9 = monthDays(ym9);
-        var emps9 = activeEmps(db).filter(function (e) { return mustPunch(e) || monthRows(db, e['員編'], ym9).length; });
+        var emps9 = activeEmps(db).filter(mustPunch);
         return { ym: ym9, days: days9.map(function (d) { return { date: d, d: +d.slice(8), wk: wk(d), off: isOff(d, hol), hol: hol[d] || '' }; }),
           rows: emps9.map(function (e) {
             var rows = monthRows(db, e['員編'], ym9), byD = {};
@@ -1227,9 +1229,9 @@ var Core = (function () {
       }
 
       case 'summary': {
-        needView(u);
+        needMgr(u);
         var ym10 = p.ym || clock.date.slice(0, 7), pm10 = paperMap(db);
-        return { ym: ym10, rows: activeEmps(db).filter(function (e) { return mustPunch(e) || monthRows(db, e['員編'], ym10).length; }).map(function (e) {
+        return { ym: ym10, rows: activeEmps(db).filter(mustPunch).map(function (e) {
           var pend = pendingMissing(db, e, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym10; });
           return { id: e['員編'], name: e['姓名'], stats: statsOf(monthRows(db, e['員編'], ym10), pend.length, pm10) };
         }) };
@@ -1237,9 +1239,9 @@ var Core = (function () {
 
       case 'paper': {
         needView(u);
-        var ym11 = p.ym || clock.date.slice(0, 7), pm11 = paperMap(db), out11 = [], per11 = {};
+        var ym11 = p.ym || clock.date.slice(0, 7), pm11 = paperMap(db), out11 = [], per11 = {}, pi11 = punchIds(db);
         db.att().forEach(function (r) {
-          if (normDate(r['日期']).slice(0, 7) !== ym11) return;
+          if (normDate(r['日期']).slice(0, 7) !== ym11 || !pi11[String(r['員編'])]) return;
           paperItems(r).forEach(function (it) {
             var rec = itemRec(pm11, r, it), st = rec && rec['狀態'] ? rec['狀態'] : '待核准';
             var x = { key: r['紀錄ID'] + ':' + it.key, date: normDate(r['日期']), wk: wk(normDate(r['日期'])), id: r['員編'], name: r['姓名'], kind: it.kind, item: it.label,
@@ -2124,7 +2126,7 @@ var Demo = null;
       it.push({ k: 'sched', t: '排班表', ic: '🗓️' });
       if (!mob) {
         it.push({ k: 'matrix', t: '月出勤總表', ic: '📆' });
-        it.push({ k: 'summary', t: '月統計彙總', ic: '📋' });
+        if (isMgr()) it.push({ k: 'summary', t: '月統計彙總', ic: '📋' });
         it.push({ k: 'paper', t: '紙本核准', ic: '📄', badge: S.boot.paperAll });
         if (isMgr()) it.push({ k: 'distance', t: '定位分析', ic: '📍' });
         it.push({ k: 'export', t: '匯出與月結', ic: '⬇️' });
