@@ -151,6 +151,7 @@ table.mx td.pend{box-shadow:inset 0 0 0 2px #E2A33B}
 .opt .sub{display:block;font-size:15px;color:var(--muted)}
 .chk{display:flex;gap:10px;align-items:flex-start;background:var(--pink);border-radius:10px;padding:12px;cursor:pointer}
 .chk input{width:20px;height:20px;margin-top:3px;flex:none}
+.testbar{background:#FFF4D6;color:#7A5200;border-bottom:1px solid #EBCB75;padding:6px 16px;font-size:14px;text-align:center}
 .cks{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
 .chk.ck2{background:#F3F6FA;padding:8px 10px}
 .btn.sm{padding:5px 10px;font-size:13px;min-height:0}
@@ -262,7 +263,11 @@ var Core = (function () {
     var s = db.settings();
     function tm(k, d) { var v = t2m(s[k]); return v === null ? d : v; }
     function nm(k, d) { var v = parseFloat(s[k]); return isNaN(v) ? d : v; }
+    var lt = String('假別清單' in s ? s['假別清單'] : LEAVE_TYPES.join('、')).split(/[、,，\n]+/).map(function (x) { return x.trim(); })
+      .filter(function (x, i, a) { return x && x !== '其他' && a.indexOf(x) === i; });
+    if (!lt.length) lt = LEAVE_TYPES.slice(0, -1);
     return {
+      leaveTypes: lt.concat(['其他']), notice: '測試提示' in s ? String(s['測試提示'] || '').trim() : '本網站測試中，正式資料仍以公司現行作法為準',
       start: tm('上班時間', 570), end: tm('下班時間', 1110), earlyMax: tm('提早到門檻', 540),
       grace: nm('遲到寬限分鐘', 10), choose: nm('遲到可選擇分鐘', 30), otBuffer: nm('加班前休息分鐘', 30),
       lunchS: tm('午休開始', 810), lunchE: tm('午休結束', 870), shiftLen: nm('班別總長分鐘', 540),
@@ -298,6 +303,11 @@ var Core = (function () {
     var tier = late <= c.grace ? '寬限' : (late < c.choose ? '扣薪' : '可選擇');
     return { prompt: 'late', lateMin: late, tier: tier, adjStart: ceil30(inMin), leaveEnd: ceil30(inMin), leaveHours: morningLeaveHours(ceil30(inMin), c) };
   }
+  function leaveTypeOf(src) {
+    var t = req(src.leaveType, '請選擇假別');
+    if (t === '其他') t = '其他：' + req(src.leaveNote, '請填寫是什麼假');
+    return t;
+  }
   function lunchOverlap(a, b, c) { return Math.max(0, Math.min(b, c.lunchE) - Math.max(a, c.lunchS)); }
   function morningLeaveHours(endMin, c) { return hrs(endMin - c.start - lunchOverlap(c.start, endMin, c)); }
 
@@ -331,7 +341,7 @@ var Core = (function () {
         if (end === null || end <= c.start) fail('請填寫請假（調休）到幾點');
         if (end > c.end) fail('請假結束時間不可晚於下班時間');
         var h = num(ans.hours); if (h <= 0) fail('請填寫時數');
-        if (ch === 'leave') row['上班假別'] = req(ans.leaveType, '請選擇假別');
+        if (ch === 'leave') row['上班假別'] = leaveTypeOf(ans);
         if (!ans.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
         row['上班狀態'] = ch === 'leave' ? '上午請假' : '上午調休';
         row['遲到處理'] = ch === 'leave' ? '請假' : '調休';
@@ -382,7 +392,7 @@ var Core = (function () {
     var isNormal = row['班別'] !== '特殊班';
     if (outMin < end) {
       var span = end - outMin - (isNormal ? lunchOverlap(outMin, end, c) : 0);
-      return { prompt: 'earlyLeave', earlyMin: end - outMin, leaveHours: hrs(span), shiftEnd: m2t(end) };
+      return { prompt: 'earlyLeave', earlyMin: end - outMin, leaveHours: hrs(span), shiftEnd: m2t(end), lunchCut: isNormal && lunchOverlap(outMin, end, c) > 0 };
     }
     if (outMin > end + c.otBuffer) return { prompt: 'overtime', otMin: outMin - end - c.otBuffer, overMin: outMin - end, shiftEnd: m2t(end), meal: c.mealWeekday, mealType: '平日加班' };
     return { prompt: 'none' };
@@ -402,7 +412,7 @@ var Core = (function () {
     if (ev.prompt === 'earlyLeave') {
       if (ch === 'leave' || ch === 'comp') {
         var h = num(ans.hours); if (h <= 0) fail('請填寫時數');
-        if (ch === 'leave') row['下班假別'] = req(ans.leaveType, '請選擇假別');
+        if (ch === 'leave') row['下班假別'] = leaveTypeOf(ans);
         if (!ans.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
         row['下班狀態'] = ch === 'leave' ? '下午請假' : '下午調休';
         row['下班請假起'] = m2t(outMin); row['下班請假時數'] = String(h);
@@ -928,8 +938,8 @@ var Core = (function () {
             editUntil: ed ? ed.until : '', overnight: yr0 ? { date: normDate(yr0['日期']), in: yr0['上班時間'], out: yr0['下班時間'] } : null },
           pending: pend, confirmCount: nConfirm, lockDate: c.lockDate, birthdays: monthBirthdays(), birthdayAlerts: canView(u) ? birthdayAlerts() : [],
           mySched: mySched(), home: homeState(tr), paperMine: paperCount(true), paperAll: canView(u) ? paperCount(false) : 0, meal: { weekday: c.mealWeekday, holiday: c.mealHoliday },
-          lists: { slots: c.slots, dutyLocs: DUTY_LOCS, leaveTypes: LEAVE_TYPES, adjustReasons: ADJUST_REASONS, remoteTypes: REMOTE_TYPES, uncertainTypes: UNCERTAIN_TYPES, missingKinds: MISSING_KINDS },
-          rules: { start: m2t(c.start), end: m2t(c.end), lunchS: m2t(c.lunchS), lunchE: m2t(c.lunchE), grace: c.grace, otBuffer: c.otBuffer, idleMin: c.idleMin, editInMin: c.editInMin } };
+          lists: { slots: c.slots, dutyLocs: DUTY_LOCS, leaveTypes: c.leaveTypes, adjustReasons: ADJUST_REASONS, remoteTypes: REMOTE_TYPES, uncertainTypes: UNCERTAIN_TYPES, missingKinds: MISSING_KINDS },
+          notice: c.notice, rules: { start: m2t(c.start), end: m2t(c.end), lunchS: m2t(c.lunchS), lunchE: m2t(c.lunchE), grace: c.grace, otBuffer: c.otBuffer, idleMin: c.idleMin, editInMin: c.editInMin } };
       }
 
       case 'preview': { noMobile(); return previewObj(db, me, clock, c, hol, p); }
@@ -1091,7 +1101,7 @@ var Core = (function () {
           else if (k === '其他') r11['缺打卡說明'] = req(p.note, '請說明原因');
           else r11['缺打卡說明'] = String(p.note || '').trim();
           if (k === '請假' || k === '調休') {
-            if (k === '請假') r11['全日假別'] = req(p.leaveType, '請選擇假別');
+            if (k === '請假') r11['全日假別'] = leaveTypeOf(p);
             var h7 = num(p.hours); if (h7 <= 0) fail('請填寫時數');
             r11['全日時數'] = String(h7);
             if (!p.paperAck) fail('請勾選「我了解此項目需完成紙本申請」');
@@ -1490,7 +1500,7 @@ var Core = (function () {
           else if (k3 === '其他') w3['缺打卡說明'] = req(p.note, '請說明原因');
           else w3['缺打卡說明'] = String(p.note || '').trim();
           if (k3 === '請假' || k3 === '調休') {
-            if (k3 === '請假') w3['全日假別'] = req(p.leaveType, '請選擇假別');
+            if (k3 === '請假') w3['全日假別'] = leaveTypeOf(p);
             var h3 = num(p.hours); if (h3 <= 0) fail('請填寫時數');
             w3['全日時數'] = String(h3);
           }
@@ -1811,6 +1821,7 @@ var Demo = null;
           { v: 'adjust', t: '特殊班', sub: '今天的班別不是 ' + S.boot.rules.start + '–' + S.boot.rules.end + '，需由主管確認' },
           { v: 'leave', t: '上午請假' }, { v: 'comp', t: '上午使用調休' }] }].concat(fieldsAdjust).concat([
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.choice === 'leave'; }, req: true },
+          { key: 'leaveNote', type: 'text', label: '是什麼假（必填）', placeholder: '例如：防疫照顧假', show: function (v) { return v.choice === 'leave' && v.leaveType === '其他'; }, req: true },
           { key: 'leaveEnd', type: 'time', label: function (v) { return (v.choice === 'leave' ? '請假' : '調休') + '時間：' + S.boot.rules.start + ' 到'; }, def: m2t(ev.leaveEnd),
             show: function (v) { return v.choice === 'leave' || v.choice === 'comp'; }, req: true,
             onInput: function (v) { var e = Core.t2m(v.leaveEnd); if (e !== null && !hoursTouched) v.hours = String(Core.morningLeaveHours(e, Core.cfg(fakeDbForRules()))); },
@@ -1833,8 +1844,9 @@ var Demo = null;
         fields: [
           { key: 'choice', type: 'radio', req: true, options: [{ v: 'leave', t: '下午請假' }, { v: 'comp', t: '使用調休' }, { v: 'early', t: '早退' }, { v: 'other', t: '其他', sub: '例如公司活動' }] },
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.choice === 'leave'; }, req: true },
+          { key: 'leaveNote', type: 'text', label: '是什麼假（必填）', placeholder: '例如：防疫照顧假', show: function (v) { return v.choice === 'leave' && v.leaveType === '其他'; }, req: true },
           { key: 'hours', type: 'number', label: '時數（小時）', def: String(ev.leaveHours), show: function (v) { return v.choice === 'leave' || v.choice === 'comp'; }, req: true,
-            hint: timeStr + '–' + ev.shiftEnd + '，已扣除午休' },
+            hint: timeStr + '–' + ev.shiftEnd + (ev.lunchCut ? '，已扣除午休 ' + S.boot.rules.lunchS + '–' + S.boot.rules.lunchE : '') + '，以半小時為單位無條件進位' },
           { key: 'reason', type: 'text', label: function (v) { return v.choice === 'early' ? '早退原因（必填）' : '原因（必填）'; }, show: function (v) { return v.choice === 'early' || v.choice === 'other'; }, req: true },
           paperField(function (v) { return v.choice === 'leave' || v.choice === 'comp'; })
         ]
@@ -2031,6 +2043,7 @@ var Demo = null;
           { key: 'note', type: 'text', show: function (v) { return !!v.kind; }, label: function (v) { return v.kind === '全天公出' ? '公出地點（必填）' : v.kind === '出差' ? '出差地點（選填）' : v.kind === '其他' ? '請說明（必填）' : '備註（選填）'; },
             req: function (v) { return v.kind === '全天公出' || v.kind === '其他'; }, placeholder: '例如：台達中壢' },
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.kind === '請假'; }, req: true },
+          { key: 'leaveNote', type: 'text', label: '是什麼假（必填）', placeholder: '例如：防疫照顧假', show: function (v) { return v.kind === '請假' && v.leaveType === '其他'; }, req: true },
           { key: 'hours', type: 'number', label: '時數（小時）', def: '8', show: function (v) { return v.kind === '請假' || v.kind === '調休'; }, req: true },
           paperField(function (v) { return v.kind === '請假' || v.kind === '調休'; })
         ]
@@ -2067,6 +2080,7 @@ var Demo = null;
   function renderLogin(msg) {
     document.body.classList.remove('m');
     $app.innerHTML = '<div class="login"><div class="card"><h1>SXMC 小夥伴</h1><div class="sub">仕新管理顧問・員工專區</div>' +
+      '<div class="note warn small" style="margin-bottom:12px">⚠️ 本網站測試中，正式資料仍以公司現行作法為準</div>' +
       (msg ? '<div class="note warn" style="margin-bottom:12px">' + esc(msg) + '</div>' : '') +
       '<div class="fld"><label class="l">員編</label><input type="text" id="lid" inputmode="numeric" placeholder="例如 004" autocomplete="username"></div>' +
       '<div class="fld"><label class="l">密碼</label><input type="password" id="lpw" autocomplete="current-password"></div>' +
@@ -2155,6 +2169,7 @@ var Demo = null;
     else bottom.push({ k: 'clog', t: '確認', ic: '🗂️' });
     $app.innerHTML = '<div class="topbar"><div class="brand">SXMC 小夥伴<small>' + (S.mobile ? '手機版' : '') + '</small></div><div class="sp"></div>' +
       '<div class="who">' + esc(u.id + ' ' + u.name) + (S.mobile ? '' : '・' + roleName(u.role)) + '</div><button class="tbtn" id="lo">登出</button></div>' +
+      (S.boot.notice ? '<div class="testbar">⚠️ ' + esc(S.boot.notice) + '</div>' : '') +
       '<div class="layout"><nav class="side">' + side + '</nav><main class="main" id="main"></main></div>' +
       '<nav class="bnav">' + bottom.map(function (x) { return '<a href="#" data-k="' + x.k + '"><span class="ic">' + x.ic + '</span>' + x.t + (x.badge ? '<span class="badge">' + x.badge + '</span>' : '') + '</a>'; }).join('') + '</nav>';
     document.getElementById('lo').onclick = function () { logout(); };
@@ -2409,6 +2424,7 @@ var Demo = null;
           { key: 'note', type: 'text', label: function (v) { return v.kind === '全天公出' ? '公出地點（必填）' : v.kind === '其他' ? '說明（必填）' : '備註（選填）'; },
             show: function (v) { return v.mode === 'absence'; }, req: function (v) { return v.kind === '全天公出' || v.kind === '其他'; } },
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.mode === 'absence' && v.kind === '請假'; }, req: true },
+          { key: 'leaveNote', type: 'text', label: '是什麼假（必填）', placeholder: '例如：防疫照顧假', show: function (v) { return v.mode === 'absence' && v.kind === '請假' && v.leaveType === '其他'; }, req: true },
           { key: 'hours', type: 'number', label: '時數（小時）', def: '8', show: function (v) { return v.mode === 'absence' && (v.kind === '請假' || v.kind === '調休'); }, req: true },
           { key: 'reason', type: 'text', label: '修正原因（必填）', req: true, placeholder: '例如：舊版誤判、員工反映打錯' }
         ]
@@ -2416,7 +2432,7 @@ var Demo = null;
     }).then(function (v) {
       if (!v) throw quietErr();
       var base = { empId: empId, date: date, reason: v.reason };
-      if (v.mode === 'absence') return api('adminEdit', Object.assign(base, { mode: 'absence', kind: v.kind, note: v.note, leaveType: v.leaveType, hours: v.hours }));
+      if (v.mode === 'absence') return api('adminEdit', Object.assign(base, { mode: 'absence', kind: v.kind, note: v.note, leaveType: v.leaveType, hours: v.hours, leaveNote: v.leaveNote }));
       base.inTime = v.inTime; base.outTime = v.outTime || '';
       return api('adminEvalIn', base).then(function (r1) {
         return askIn(r1.ev, r1.time).then(function (ansIn) {
