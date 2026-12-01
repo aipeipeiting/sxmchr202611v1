@@ -1328,16 +1328,16 @@ var Core = (function () {
         db.addSched(emps14.map(function (e) {
           return { 群組ID: g14, 日期: d14, 開始: m2t(s14), 結束: m2t(e14), 地點: loc14, 員編: e['員編'], 姓名: e['姓名'], 備註: String(p.note || '').trim(), 建立者: me['姓名'], 建立時間: stamp };
         }));
-        log(p.group ? '修改排班' : '新增排班', {}, md(d14) + ' ' + m2t(s14) + '–' + m2t(e14) + ' ' + (loc14 === '在家' ? '在家調班' : '假日調班') + '：' + emps14.map(function (e) { return e['姓名']; }).join('、'));
+        log(p.group ? '修改調班' : '新增調班', {}, md(d14) + ' ' + m2t(s14) + '–' + m2t(e14) + ' ' + (loc14 === '在家' ? '在家調班' : '假日調班') + '：' + emps14.map(function (e) { return e['姓名']; }).join('、'));
         return { ok: true, group: g14 };
       }
       case 'schedDelete': {
         needView(u);
         var gr = schedAll(db).filter(function (r) { return r['群組ID'] === p.group; });
-        if (!gr.length) fail('找不到這筆排班');
+        if (!gr.length) fail('找不到這筆調班');
         needOpen(c, gr[0]['日期']);
         db.deleteSched(p.group);
-        log('刪除排班', {}, md(gr[0]['日期']) + ' ' + gr[0]['開始'] + '–' + gr[0]['結束'] + '：' + gr.map(function (r) { return r['姓名']; }).join('、'));
+        log('刪除調班', {}, md(gr[0]['日期']) + ' ' + gr[0]['開始'] + '–' + gr[0]['結束'] + '：' + gr.map(function (r) { return r['姓名']; }).join('、'));
         return { ok: true };
       }
 
@@ -1846,7 +1846,7 @@ var Demo = null;
           { key: 'leaveType', type: 'select', label: '假別', options: L().leaveTypes, show: function (v) { return v.choice === 'leave'; }, req: true },
           { key: 'leaveNote', type: 'text', label: '是什麼假（必填）', placeholder: '例如：防疫照顧假', show: function (v) { return v.choice === 'leave' && v.leaveType === '其他'; }, req: true },
           { key: 'hours', type: 'number', label: '時數（小時）', def: String(ev.leaveHours), show: function (v) { return v.choice === 'leave' || v.choice === 'comp'; }, req: true,
-            hint: timeStr + '–' + ev.shiftEnd + (ev.lunchCut ? '，已扣除午休 ' + S.boot.rules.lunchS + '–' + S.boot.rules.lunchE : '') + '，以半小時為單位無條件進位' },
+            hint: timeStr + '–' + ev.shiftEnd },
           { key: 'reason', type: 'text', label: function (v) { return v.choice === 'early' ? '早退原因（必填）' : '原因（必填）'; }, show: function (v) { return v.choice === 'early' || v.choice === 'other'; }, req: true },
           paperField(function (v) { return v.choice === 'leave' || v.choice === 'comp'; })
         ]
@@ -1878,7 +1878,7 @@ var Demo = null;
     if (ev.prompt === 'dutyOut') {
       return askForm({
         title: '假日調班下班', okText: '確認下班',
-        message: '排班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>' + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
+        message: '調班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>' + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
         fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准）' }]
       });
     }
@@ -1896,7 +1896,7 @@ var Demo = null;
     return alertBox(title || '打卡完成', html);
   }
   function afterPunch() {
-    return reboot();
+    return reboot(true);
   }
 
   /* ---------- 打卡 ---------- */
@@ -2026,18 +2026,19 @@ var Demo = null;
   }
 
   /* ---------- 缺打卡（強制處理） ---------- */
+  /* 缺打卡說明：不強制，可以按「稍後再補」略過，首頁會一直掛提醒 */
   function handlePending() {
     var list = (S.boot && S.boot.pending) || [];
     if (!list.length) return Promise.resolve();
-    var it = list[0];
+    var it = list[0], skip = { cancelText: '稍後再補' };
     var head = list.length > 1 ? '（還有 ' + (list.length - 1) + ' 筆待處理）' : '';
     var p;
     if (it.type === 'noIn') {
-      p = doFillIn(it.date, true, head).then(function () { return null; });
+      p = doFillIn(it.date, false, head).then(function () { return null; });
     } else if (it.type === 'noRecord') {
       p = askForm({
-        title: '請說明未打卡的原因', noCancel: true, extraLink: '登出',
-        message: '<b>' + esc(it.date) + '（' + it.wk + '）</b>沒有打卡紀錄。' + head + '<br><span class="small muted">這是必填項目，填完才能繼續使用。</span>',
+        title: '請說明未打卡的原因', cancelText: skip.cancelText,
+        message: '<b>' + esc(it.date) + '（' + it.wk + '）</b>沒有打卡紀錄。' + head + '<br><span class="small muted">現在沒空可以按「稍後再補」，首頁會一直提醒，月底前要補完。</span>',
         fields: [
           { key: 'kind', type: 'radio', req: true, options: L().missingKinds.map(function (k) { return { v: k, t: k }; }) },
           { key: 'note', type: 'text', show: function (v) { return !!v.kind; }, label: function (v) { return v.kind === '全天公出' ? '公出地點（必填）' : v.kind === '出差' ? '出差地點（選填）' : v.kind === '其他' ? '請說明（必填）' : '備註（選填）'; },
@@ -2048,16 +2049,16 @@ var Demo = null;
           paperField(function (v) { return v.kind === '請假' || v.kind === '調休'; })
         ]
       }).then(function (v) {
-        if (v === '__extra__') { logout(); throw quietErr(); }
+        if (!v) throw quietErr();
         return api('fixMissing', Object.assign({ date: it.date }, v));
       });
     } else {
       p = askForm({
-        title: '請補登下班時間', noCancel: true, extraLink: '登出',
-        message: '<b>' + esc(it.date) + '（' + it.wk + '）</b>有上班卡 ' + esc(it.inTime) + '，但沒有下班卡。' + head + '<br><span class="small muted">補登的紀錄需由主管確認。</span>',
+        title: '請補登下班時間', cancelText: skip.cancelText,
+        message: '<b>' + esc(it.date) + '（' + it.wk + '）</b>有上班卡 ' + esc(it.inTime) + '，但沒有下班卡。' + head + '<br><span class="small muted">補登的紀錄需由主管確認。現在沒空可以按「稍後再補」。</span>',
         fields: [{ key: 'time', type: 'time', label: '實際下班時間', req: true, def: it.shiftEnd || '' }, { key: 'reason', type: 'text', label: '補登原因（選填）', placeholder: '例如：忘記打卡' }]
       }).then(function (v) {
-        if (v === '__extra__') { logout(); throw quietErr(); }
+        if (!v) throw quietErr();
         return api('evalOut', { date: it.date, time: v.time }).then(function (r) {
           return askOut(r.ev, r.time).then(function (a) {
             if (!a) throw quietErr();
@@ -2069,10 +2070,15 @@ var Demo = null;
     return p.then(function (res) {
       if (res && res.paper) return alertBox('已標示完成', '<div class="note warn">📄 請確認已完成紙本申請（若未完成，請儘快申請）</div>');
     }).then(function () {
-      return api('bootstrap', {}, { quiet: true }).then(function (b) { S.boot = b; return handlePending(); });
+      return api('bootstrap', {}, { quiet: true }).then(function (b) {
+        S.boot = b;
+        var n = (b.pending || [])[0];
+        if (n && n.date === it.date && n.type === it.type) return;   // 這筆按了稍後再補
+        return handlePending();
+      });
     }, function (e) {
-      if (e && e.quiet) { if (!S.token) return; return handlePending(); }
-      return alertBox('發生問題', esc(e.message), true).then(handlePending);
+      if (e && e.quiet) return;   // 稍後再補
+      return alertBox('發生問題', esc(e.message), true);
     });
   }
 
@@ -2137,7 +2143,7 @@ var Demo = null;
       it.push({ grp: '管理' });
       it.push({ k: 'board', t: '今日出勤', ic: '👥' });
       if (isMgr()) it.push({ k: 'confirm', t: '待確認', ic: '✔️', badge: S.boot.confirmCount });
-      it.push({ k: 'sched', t: '排班表', ic: '🗓️' });
+      it.push({ k: 'sched', t: '調班表', ic: '🗓️' });
       if (!mob) {
         it.push({ k: 'matrix', t: '月出勤總表', ic: '📆' });
         if (isMgr()) it.push({ k: 'summary', t: '月統計彙總', ic: '📋' });
@@ -2185,12 +2191,13 @@ var Demo = null;
   }
   function go(page, param) { S.page = page; S.param = param || {}; markNav(); window.scrollTo(0, 0); renderPage(); }
 
-  function reboot() {
+  function reboot(askPending) {
     return api('bootstrap', {}, { quiet: true }).then(function (b) {
       S.boot = b;
       renderShell();
       if (!S.page) S.page = 'home';
       markNav(); renderPage();
+      if (!askPending || !(b.pending || []).length) return;
       return handlePending().then(function () { renderShell(); markNav(); renderPage(); });
     }).catch(function (e) { if (e && e.quiet) return; renderLogin(e.message); });
   }
@@ -2276,7 +2283,10 @@ var Demo = null;
 
   /* ---------- 排班提醒、在家調班、紙本提醒 ---------- */
   function schedHtml() {
-    var b = S.boot, list = b.mySched || [], h = '';
+    var b = S.boot, list = b.mySched || [], h = '', pd = b.pending || [];
+    if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 天的打卡需要說明：' +
+      pd.slice(0, 3).map(function (x) { return x.date.slice(5).replace('-', '/') + '（' + x.wk + '）'; }).join('、') + (pd.length > 3 ? ' 等' : '') + '</span>' +
+      '<button class="btn sm" id="gPend" style="margin-left:auto">現在補</button></div>';
     if (list.length) h += '<div class="card" style="padding:12px 18px"><b>🗓️ 我的調班</b>' + list.map(function (x) {
       return '<div class="small" style="margin-top:4px">' + esc(x.date.slice(5).replace('-', '/')) + '（' + x.wk + '）' + esc(x.start + '–' + x.end) + '　' +
         (x.loc === '在家' ? '<span class="tag pink">在家調班</span>' : '<span class="tag info">假日調班（公司）</span>') + (x.note ? '　' + esc(x.note) : '') +
@@ -2299,6 +2309,7 @@ var Demo = null;
   function bindHome() {
     var a = document.getElementById('hS'); if (a && !a.disabled) a.onclick = function () { doHome('homeStart'); };
     var e = document.getElementById('hE'); if (e && !e.disabled) e.onclick = function () { doHome('homeEnd'); };
+    var gq = document.getElementById('gPend'); if (gq) gq.onclick = function () { handlePending().then(function () { renderShell(); markNav(); renderPage(); }); };
     var gp = document.getElementById('gPaper'); if (gp) gp.onclick = function (ev) { ev.preventDefault(); go('paper', { f: 'pending' }); };
   }
   function doHome(action) {
@@ -2349,7 +2360,7 @@ var Demo = null;
     function btn(id, t) { return '<a class="btn ghost" href="#" id="' + id + '" style="width:100%;margin-bottom:10px">' + t + '</a>'; }
     setMain('<h1>管理</h1><div class="card">' + btn('gB', '👥 今日出勤') +
       (isMgr() ? btn('gC', '✔️ 待確認' + (b.confirmCount ? ' <span class="badge">' + b.confirmCount + '</span>' : '')) : '') +
-      btn('gS', '🗓️ 排班表') + btn('gL', '🗂️ 確認紀錄') + btn('gA', '🔑 員工帳號') + btn('gP', '🔒 修改密碼') + '</div>' +
+      btn('gS', '🗓️ 調班表') + btn('gL', '🗂️ 確認紀錄') + btn('gA', '🔑 員工帳號') + btn('gP', '🔒 修改密碼') + '</div>' +
       '<div class="note small">月出勤總表、月統計彙總、紙本對帳、匯出 Excel 請用電腦查看。</div>');
     [['gB', 'board'], ['gC', 'confirm'], ['gS', 'sched'], ['gL', 'clog'], ['gA', 'accounts'], ['gP', 'password']].forEach(function (x) {
       var el = document.getElementById(x[0]); if (el) el.onclick = function (e) { e.preventDefault(); go(x[1]); };
@@ -2652,7 +2663,8 @@ var Demo = null;
       if (S.mobile) {
         body = r.list.map(function (e) {
           return '<div class="rec"><div class="h"><span>' + esc(e.id + ' ' + e.name) + '</span>' + stTag(e) + '</div>' +
-            '<div class="tm">' + (e.in ? esc(e.in) + ' → ' + esc(e.out || '—') : '') + '</div>' +
+            ((e.in || e.out) ? '<div class="tm" style="font-size:16px">上班 <b>' + esc(e.in || '—') + '</b>　下班 <b>' + esc(e.out || '—') + '</b>' +
+              (e.shift === '特殊班' ? '　<span class="small muted">特殊班至 ' + esc(e.shiftEnd) + '</span>' : '') + '</div>' : '') +
             (e.remote ? '<div><span class="tag info">遠端</span> ' + esc(e.remote) + '</div>' : '') + (e.note ? '<div class="ds">' + esc(e.note) + '</div>' : '') + '</div>';
         }).join('');
       } else {
@@ -2798,10 +2810,10 @@ var Demo = null;
     }).catch(showErr);
   }
 
-  /* ---------- 頁面：排班表 ---------- */
+  /* ---------- 頁面：調班表 ---------- */
   function pgSched() {
     var ym = S.param.ym || curYm();
-    setMain('<h1>排班表</h1><div class="empty">載入中…</div>');
+    setMain('<h1>調班表</h1><div class="empty">載入中…</div>');
     api('schedList', { ym: ym }, { quiet: true }).then(function (r) {
       var rows = r.items.map(function (x) {
         return '<div class="rec"><div class="h"><span>' + x.date.slice(5).replace('-', '/') + '（' + x.wk + '）' + esc(x.start + '–' + x.end) + '</span>' +
@@ -2809,9 +2821,9 @@ var Demo = null;
           '<div class="ds">' + x.people.map(function (p) { return esc(p.name); }).join('、') + (x.note ? '　｜　' + esc(x.note) : '') + '</div>' +
           '<div style="margin-top:6px"><button class="btn ghost sm" data-ed="' + esc(x.group) + '">修改</button> <button class="btn ghost sm" data-del="' + esc(x.group) + '">刪除</button></div></div>';
       }).join('');
-      setMain('<h1>排班表</h1><div class="toolbar">' + monthPicker('ymD', ym) + '<button class="btn" id="addS">＋ 新增排班</button></div>' +
+      setMain('<h1>調班表</h1><div class="toolbar">' + monthPicker('ymD', ym) + '<button class="btn" id="addS">＋ 新增調班</button></div>' +
         '<div class="muted small" style="margin-bottom:8px">只能排週末或國定假日。<b>公司</b>＝假日調班（照平日打卡、可申請餐費 ' + (S.boot.meal ? S.boot.meal.holiday : 200) + ' 元）；<b>在家</b>＝在家調班（首頁會出現在家打卡區，手機也能打，沒有餐費）。</div>' +
-        (rows || '<div class="empty">這個月還沒有排班</div>'));
+        (rows || '<div class="empty">這個月還沒有調班</div>'));
       onMonth('ymD', function (v) { go('sched', { ym: v }); });
       document.getElementById('addS').onclick = function () { editSched(r, null); };
       Array.prototype.forEach.call(document.querySelectorAll('[data-ed]'), function (bt) {
@@ -2820,7 +2832,7 @@ var Demo = null;
       Array.prototype.forEach.call(document.querySelectorAll('[data-del]'), function (bt) {
         bt.onclick = function () {
           var g = r.items.filter(function (x) { return x.group === bt.getAttribute('data-del'); })[0];
-          askForm({ title: '刪除排班', warn: true, okText: '刪除', fields: [], message: '確定刪除 ' + esc(g.date) + ' ' + esc(g.start + '–' + g.end) + '（' + g.people.map(function (p) { return esc(p.name); }).join('、') + '）？' })
+          askForm({ title: '刪除調班', warn: true, okText: '刪除', fields: [], message: '確定刪除 ' + esc(g.date) + ' ' + esc(g.start + '–' + g.end) + '（' + g.people.map(function (p) { return esc(p.name); }).join('、') + '）？' })
             .then(function (v) { if (!v) throw quietErr(); return api('schedDelete', { group: g.group }); })
             .then(function () { toast('已刪除'); go('sched', { ym: ym }); }).catch(showErr);
         };
@@ -2831,7 +2843,7 @@ var Demo = null;
     var slotOpts = r.slots.map(function (x) { return { v: x.start + '-' + x.end, t: x.start + '–' + x.end }; }).concat([{ v: 'custom', t: '自訂時段' }]);
     var cur = g ? g.start + '-' + g.end : '';
     var hasSlot = slotOpts.some(function (o) { return o.v === cur; });
-    askForm({ title: g ? '修改排班' : '新增排班', okText: '儲存',
+    askForm({ title: g ? '修改調班' : '新增調班', okText: '儲存',
       fields: [
         { key: 'date', type: 'date', label: '日期（週末或國定假日）', req: true, def: g ? g.date : '' },
         { key: 'slot', type: 'select', label: '時段', req: true, options: slotOpts, def: g ? (hasSlot ? cur : 'custom') : '' },
