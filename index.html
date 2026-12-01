@@ -200,7 +200,7 @@ var Core = (function () {
     '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數',
     '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因',
     '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數',
-    '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '餐費', '餐費類型',
+    '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '調班內容', '餐費', '餐費類型',
     '缺打卡原因', '缺打卡說明', '全日假別', '全日時數',
     '補登', '補登原因', '主管修正', '紙本確認', '需確認', '確認時間', '確認備註', '員工補充', '更新時間'];
   var LOC_COLS = ['時間', '出勤日', '員編', '姓名', '動作', '緯度', '經度', '誤差(公尺)', '距離(公尺)', '判定', '是否採用', '裝置', '備註'];
@@ -316,8 +316,8 @@ var Core = (function () {
     row['上班時間'] = m2t(inMin);
     var r = { paper: false, confirm: false };
     if (ev.kind === 'holiday') {
-      row['假日'] = 'Y'; row['班別'] = '假日'; row['班別上班'] = ''; row['班別下班'] = '';
-      row['上班狀態'] = '假日出勤';
+      row['假日'] = 'Y'; row['班別'] = '假日調班'; row['班別上班'] = ''; row['班別下班'] = '';   // 沒排班：算調班，需主管確認
+      row['上班狀態'] = '假日調班（未排班）';
       return r;
     }
     if (ev.kind === 'duty') { setDuty(row, '假日調班', ev.duty, inMin, c); return r; }
@@ -382,6 +382,7 @@ var Core = (function () {
     if (row['班別'] === '假日調班' || row['班別'] === '在家調班') {
       var ds0 = t2m(row['班別上班']), dm = Math.max(0, outMin - Math.max(inMin, ds0 === null ? inMin : ds0));
       if (row['班別'] === '在家調班') return { prompt: 'none', dutyMin: dm };
+      if (ds0 === null) return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日未排班', slot: '', unscheduled: true };
       return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日調班', slot: row['班別上班'] + '–' + row['班別下班'] };
     }
     if (row['班別'] === '假日') {
@@ -456,8 +457,12 @@ var Core = (function () {
     return (uncertain ? '定位不準：' : '') + rm.type + (note ? ' ' + note : '');
   }
 
+  function homeOff(row) {   // 在家調班實際時數和排定時段差超過 30 分鐘
+    if (row['班別'] !== '在家調班' || row['補登'] || !row['班別上班'] || !row['調班分鐘']) return false;
+    return Math.abs(num(row['調班分鐘']) - (t2m(row['班別下班']) - t2m(row['班別上班']))) > 30;
+  }
   function needConfirm(row) {
-    return row['班別'] === '特殊班' || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
+    return row['班別'] === '特殊班' || homeOff(row) || (row['班別'] === '假日調班' && !row['班別上班']) || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
   }
   function markConfirm(row) {
     if (needConfirm(row)) { if (row['需確認'] !== 'Y' || row['確認狀態'] !== '已確認') { row['需確認'] = 'Y'; row['確認狀態'] = '待確認'; row['確認人'] = ''; row['確認時間'] = ''; } }
@@ -477,8 +482,11 @@ var Core = (function () {
       else p.push('未打卡：' + n);
     }
     if (row['班別'] === '假日' && row['上班時間']) p.push('假日出勤（未排班）');
-    if (row['班別'] === '假日調班' || row['班別'] === '在家調班') {
-      p.push(row['班別'] + ' ' + row['班別上班'] + '–' + row['班別下班'] + (row['調班分鐘'] ? '，實際 ' + durText(num(row['調班分鐘'])) : ''));
+    if (row['班別'] === '假日調班' && !row['班別上班']) {
+      p.push('假日調班（未排班）' + (row['上班時間'] || '') + '–' + (row['下班時間'] || '') + (row['調班分鐘'] ? '，實際 ' + durText(num(row['調班分鐘'])) : ''));
+    } else if (row['班別'] === '假日調班' || row['班別'] === '在家調班') {
+      p.push(row['班別'] + ' ' + row['班別上班'] + '–' + row['班別下班'] + (row['調班分鐘'] ? '，實際 ' + durText(num(row['調班分鐘'])) : '') +
+        (row['調班內容'] ? '（' + row['調班內容'] + '）' : '') + (homeOff(row) ? '，與排定時段差超過 30 分' : ''));
     }
     if (row['班別'] === '特殊班') p.push('特殊班 ' + row['班別上班'] + '–' + row['班別下班'] + '（' + row['特殊班原因'] + '）');
     var st = row['上班狀態'];
@@ -538,6 +546,12 @@ var Core = (function () {
     var limit = dAdd(clock.date, -120); if (limit > from) from = limit;
     if (c.lockDate && dAdd(c.lockDate, 1) > from) from = dAdd(c.lockDate, 1);
     var out = [], d = from, y = dAdd(clock.date, -1);
+    schedAll(db).forEach(function (g) {
+      var sd = normDate(g['日期']);
+      if (g['地點'] !== '在家' || sd < from || sd > y || !schedMatch(g, emp)) return;
+      var hr0 = findRow(db, emp['員編'], sd);
+      if (!hr0 || !(hr0['下班時間'] || hr0['缺打卡原因'])) out.push({ date: sd, wk: wk(sd), type: 'homeDuty', start: g['開始'], end: g['結束'] });
+    });
     while (d <= y) {
       var r = findRow(db, emp['員編'], d);
       if (!isOff(d, hol) || (r && (r['上班時間'] || r['下班時間']))) {
@@ -631,12 +645,14 @@ var Core = (function () {
   function itemRec(pm, r, it) { var rec = pm[r['紀錄ID'] + ':' + it.key]; return rec && rec['簽核內容'] === it.sig ? rec : null; }
   function itemStatus(pm, r, it) { var rec = itemRec(pm, r, it); return rec && rec['狀態'] ? rec['狀態'] : '待核准'; }
 
-  function statsOf(rows, pendingCount, pm) {
+  function statsOf(rows, pend, pm) {
+    var pendingCount = Array.isArray(pend) ? pend.filter(function (x) { return x.type !== 'homeDuty'; }).length : (pend || 0);
+    var homeMiss = Array.isArray(pend) ? pend.length - pendingCount : 0;
     pm = pm || {};
     var s = { 出勤天數: 0, 寬限遲到: 0, 扣薪遲到: 0, 可選擇遲到: 0, 扣薪遲到分鐘: 0, 遲到總分鐘: 0, 早退次數: 0, 早退分鐘: 0,
       加班分鐘: 0, 加班核准分鐘: 0, 加班次數: 0, 請假時數: 0, 請假核准時數: 0, 調休時數: 0, 調休核准時數: 0, 餐費: 0, 餐費核准: 0,
       待核准: 0, 不核准: 0, 調班分鐘: 0, 在家調班分鐘: 0,
-      特殊班: 0, 遠端打卡: 0, 個人留辦: 0, 補登: 0, 缺打卡已說明: 0, 缺打卡未處理: pendingCount || 0 };
+      特殊班: 0, 遠端打卡: 0, 個人留辦: 0, 補登: 0, 缺打卡已說明: 0, 缺打卡未處理: pendingCount || 0, 在家調班未回報: homeMiss };
     rows.forEach(function (r) {
       if (r['上班時間'] || r['缺打卡原因'] === '全天公出' || r['缺打卡原因'] === '出差') s.出勤天數++;
       var lm = num(r['遲到分鐘']);
@@ -688,6 +704,7 @@ var Core = (function () {
   }
 
   function dayCode(r, ds, hol, pendSet) {
+    if (pendSet && pendSet[ds] === 'homeDuty') return { code: '家', cls: 'miss' };
     if (pendSet && pendSet[ds]) return { code: '缺', cls: 'miss' };
     if (!r) return isOff(ds, hol) ? { code: '', cls: 'off' } : { code: '', cls: '' };
     if (r['缺打卡原因']) {
@@ -888,9 +905,9 @@ var Core = (function () {
     }
     function homeState(tr) {
       var hd = dutyOf(db, me, clock.date, '在家'); if (!hd) return null;
-      var started = tr && tr['班別'] === '在家調班' && tr['上班時間'];
-      return { start: hd.start, end: hd.end, note: hd.note, in: started ? tr['上班時間'] : '', out: started ? tr['下班時間'] : '',
-        canStart: !started && !(tr && tr['上班時間']) && clock.min >= t2m(hd.start) - 60 && clock.min <= t2m(hd.end), canEnd: !!started };
+      var done = !!(tr && tr['班別'] === '在家調班' && tr['下班時間']);
+      return { date: clock.date, start: hd.start, end: hd.end, note: hd.note, done: done, in: done ? tr['上班時間'] : '', out: done ? tr['下班時間'] : '',
+        content: done ? tr['調班內容'] : '', canReport: clock.min >= t2m(hd.start) };
     }
     function paperCount(mine) {
       var pm = paperMap(db), n = 0, pi = punchIds(db);
@@ -1138,7 +1155,7 @@ var Core = (function () {
           if (pendSet[ds]) v.pending = pendSet[ds];
           return hideDist(v);
         });
-        return { emp: { id: tgtEmp['員編'], name: tgtEmp['姓名'] }, ym: ym, days: days, stats: statsOf(rows, pend8.length, paperMap(db)) };
+        return { emp: { id: tgtEmp['員編'], name: tgtEmp['姓名'] }, ym: ym, days: days, stats: statsOf(rows, pend8, paperMap(db)) };
       }
 
       case 'board': {
@@ -1233,8 +1250,8 @@ var Core = (function () {
           rows: emps9.map(function (e) {
             var rows = monthRows(db, e['員編'], ym9), byD = {};
             rows.forEach(function (r) { byD[normDate(r['日期'])] = r; });
-            var pendSet = {}; pendingMissing(db, e, clock, c, hol).forEach(function (x) { pendSet[x.date] = 1; });
-            return { id: e['員編'], name: e['姓名'], cells: days9.map(function (d) { var x = dayCode(byD[d], d, hol, pendSet); x.note = byD[d] ? (byD[d]['說明'] || '') : (pendSet[d] ? '缺打卡未處理' : ''); x.in = byD[d] ? byD[d]['上班時間'] : ''; x.out = byD[d] ? byD[d]['下班時間'] : ''; return x; }) };
+            var pendSet = {}; pendingMissing(db, e, clock, c, hol).forEach(function (x) { pendSet[x.date] = x.type; });
+            return { id: e['員編'], name: e['姓名'], cells: days9.map(function (d) { var x = dayCode(byD[d], d, hol, pendSet); x.note = pendSet[d] === 'homeDuty' ? '在家調班未回報' : byD[d] ? (byD[d]['說明'] || '') : (pendSet[d] ? '缺打卡未處理' : ''); x.in = byD[d] ? byD[d]['上班時間'] : ''; x.out = byD[d] ? byD[d]['下班時間'] : ''; return x; }) };
           }) };
       }
 
@@ -1243,7 +1260,7 @@ var Core = (function () {
         var ym10 = p.ym || clock.date.slice(0, 7), pm10 = paperMap(db);
         return { ym: ym10, rows: activeEmps(db).filter(mustPunch).map(function (e) {
           var pend = pendingMissing(db, e, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym10; });
-          return { id: e['員編'], name: e['姓名'], stats: statsOf(monthRows(db, e['員編'], ym10), pend.length, pm10) };
+          return { id: e['員編'], name: e['姓名'], stats: statsOf(monthRows(db, e['員編'], ym10), pend, pm10) };
         }) };
       }
 
@@ -1341,35 +1358,27 @@ var Core = (function () {
         return { ok: true };
       }
 
-      case 'homeStart': case 'homeEnd': {
-        var hd = dutyOf(db, me, clock.date, '在家');
-        if (!hd) fail('今天沒有排在家調班');
-        needOpen(c, clock.date);
-        var hr = findRow(db, me['員編'], clock.date);
-        var hloc = null; if (p.lat !== undefined && p.lat !== '' && p.lat !== null) { try { hloc = locInfo(p, c); } catch (e) { hloc = null; } }
-        var dev = p.device === 'mobile' ? '手機' : '電腦';
-        if (action === 'homeStart') {
-          if (hr && (hr['上班時間'] || hr['缺打卡原因'])) fail('今天已經有上班紀錄 ' + (hr['上班時間'] || hr['缺打卡原因']));
-          if (clock.min < t2m(hd.start) - 60) fail('在家調班 ' + hd.start + ' 開始，請在 ' + m2t(t2m(hd.start) - 60) + ' 之後再打卡');
-          if (clock.min > t2m(hd.end)) fail('已超過在家調班時段（' + hd.start + '–' + hd.end + '）');
-          hr = hr || newRow(me, clock.date, hol);
-          setDuty(hr, '在家調班', hd, clock.min, c);
-          hr['上班裝置'] = dev;
-          if (hloc) { hr['上班緯度'] = String(hloc.lat); hr['上班經度'] = String(hloc.lng); hr['上班誤差'] = String(hloc.acc); hr['上班距離'] = String(hloc.dist); }
-        } else {
-          if (!hr || hr['班別'] !== '在家調班' || !hr['上班時間']) fail('還沒有開始在家調班');
-          var hev = evalOut(hr, Math.max(clock.min, t2m(hr['上班時間'])), c);
-          clearFields(hr, OUT_FIELDS); applyOut(hr, Math.max(clock.min, t2m(hr['上班時間'])), hev, {}, c);
-          hr['下班裝置'] = dev;
-          if (hloc) { hr['下班緯度'] = String(hloc.lat); hr['下班經度'] = String(hloc.lng); hr['下班誤差'] = String(hloc.acc); hr['下班距離'] = String(hloc.dist); }
-        }
+      case 'homeDone': {
+        var hdd = normDate(p.date || clock.date); if (!hdd) fail('日期不正確');
+        if (hdd > clock.date) fail('還沒到在家調班的日子');
+        var hd = dutyOf(db, me, hdd, '在家');
+        if (!hd) fail('這天沒有排在家調班');
+        needOpen(c, hdd);
+        if (hdd === clock.date && clock.min < t2m(hd.start)) fail('在家調班 ' + hd.start + ' 開始，開始之後才能回報');
+        var hs = t2m(p.start), he = t2m(p.end);
+        if (hs === null || he === null || he <= hs) fail('時間不正確，結束時間要晚於開始時間');
+        if (hdd === clock.date && he > clock.min) fail('結束時間不能晚於現在');
+        var hr = findRow(db, me['員編'], hdd);
+        if (hr && hr['班別'] !== '在家調班' && (hr['上班時間'] || hr['下班時間'] || hr['缺打卡原因'])) fail('這天已經有其他紀錄了');
+        hr = hr || newRow(me, hdd, hol);
+        hr['假日'] = 'Y'; hr['班別'] = '在家調班'; hr['班別上班'] = hd.start; hr['班別下班'] = hd.end;
+        hr['上班時間'] = m2t(hs); hr['下班時間'] = m2t(he); hr['上班狀態'] = '在家調班'; hr['下班狀態'] = '在家調班';
+        hr['遲到分鐘'] = ''; hr['遲到類別'] = '';
+        hr['調班分鐘'] = String(he - hs); hr['調班內容'] = req(p.note, '請填寫做了什麼');
+        hr['上班裝置'] = '回報'; hr['下班裝置'] = '回報';
         finalize(hr, stamp); db.saveAtt(hr);
-        var hside = action === 'homeStart' ? '開始' : '結束';
-        if (db.addLoc) db.addLoc({ 時間: stamp, 出勤日: clock.date, 員編: u.id, 姓名: me['姓名'], 動作: '在家調班' + hside,
-          緯度: hloc ? String(hloc.lat) : '', 經度: hloc ? String(hloc.lng) : '', '誤差(公尺)': hloc ? String(hloc.acc) : '', '距離(公尺)': hloc ? String(hloc.dist) : '',
-          判定: '在家（不判斷）', 是否採用: '採用', 裝置: String(p.ua || '').slice(0, 40), 備註: dev });
-        log('在家調班' + hside, { time: m2t(clock.min) }, md(clock.date) + ' ' + m2t(clock.min) + ' 在家調班' + hside + (hr['說明'] ? '；' + hr['說明'] : ''));
-        return { ok: true, time: m2t(clock.min), note: hr['說明'] };
+        log('在家調班回報', { date: hdd }, md(hdd) + ' 在家調班 ' + m2t(hs) + '–' + m2t(he) + '（' + hr['調班內容'] + '）' + (hr['需確認'] === 'Y' ? '；與排定時段差超過 30 分，需主管確認' : ''));
+        return { ok: true, note: hr['說明'], needConfirm: hr['需確認'] === 'Y' };
       }
 
       case 'homeReport': {
@@ -1560,10 +1569,15 @@ var Core = (function () {
           if (tags.length) note += '（' + tags.join('、') + '）';
           ln.late = rowLate(r); ln.early = rowEarly(r);
           if (r['班別'] === '假日調班') ln.dutyH = Math.round(num(r['調班分鐘']) / 6) / 10;
-          if (r['班別'] === '在家調班') special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） 在家調班 ' + r['班別上班'] + '–' + r['班別下班'] + '（實際 ' + (r['上班時間'] || '') + '–' + (r['下班時間'] || '') + '，' + durText(num(r['調班分鐘'])) + '）');
+          if (r['班別'] === '在家調班') special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） 在家調班 ' + r['班別上班'] + '–' + r['班別下班'] + '（實際 ' + (r['上班時間'] || '') + '–' + (r['下班時間'] || '') + '，' + durText(num(r['調班分鐘'])) + (r['調班內容'] ? '；' + r['調班內容'] : '') + '）');
         }
         if (!r && hol[ds] && dow(ds) !== 0 && dow(ds) !== 6) note = hol[ds];
         if (pendSet[ds] === 'noRecord') note = '未打卡（尚未說明）';
+        if (pendSet[ds] === 'homeDuty') {
+          var hx = pend.filter(function (x) { return x.date === ds && x.type === 'homeDuty'; })[0];
+          note = '在家調班 ' + hx.start + '–' + hx.end + '（未回報）';
+          special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） 在家調班 ' + hx.start + '–' + hx.end + '（未回報，不計時數）');
+        }
         ln.note = note;
         ln.out = r ? (r['下班時間'] ? r['下班時間'] + (r['下班跨日'] === 'Y' ? '(+1)' : '') : (r['上班時間'] && ds < clock.date ? '缺' : '')) : '';
         ln.in = r ? (r['上班時間'] || (r['下班時間'] && !r['缺打卡原因'] ? '缺' : '')) : '';
@@ -1571,7 +1585,7 @@ var Core = (function () {
       });
       var hire = normDate(e['到職日']);
       sheets.push({ name: e['姓名'], id: e['員編'], title: e['姓名'] + (hire ? ' (' + rocDate(hire) + '到職)' : ''), month: rocMonth(ym),
-        lines: lines, stats: statsOf(rows, pend.length, pm), special: special.join('；') });
+        lines: lines, stats: statsOf(rows, pend, pm), special: special.join('；') });
     });
     return { ym: ym, month: rocMonth(ym), sheets: sheets };
   }
@@ -1878,8 +1892,8 @@ var Demo = null;
     if (ev.prompt === 'dutyOut') {
       return askForm({
         title: '假日調班下班', okText: '確認下班',
-        message: '調班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>' + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
-        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准）' }]
+        message: (ev.unscheduled ? '今天沒有排班，算<b>假日調班（未排班）</b>，需主管確認。打卡時間 <b>' : '調班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>') + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
+        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准' + (ev.unscheduled ? '，今天沒有排班需另外核准' : '') + '）' }]
       });
     }
     return Promise.resolve({});
@@ -2035,6 +2049,8 @@ var Demo = null;
     var p;
     if (it.type === 'noIn') {
       p = doFillIn(it.date, false, head).then(function () { return null; });
+    } else if (it.type === 'homeDuty') {
+      p = homeDoneForm(it.date, it, '（' + it.wk + '）還沒有回報。' + head, skip.cancelText);
     } else if (it.type === 'noRecord') {
       p = askForm({
         title: '請說明未打卡的原因', cancelText: skip.cancelText,
@@ -2284,7 +2300,7 @@ var Demo = null;
   /* ---------- 排班提醒、在家調班、紙本提醒 ---------- */
   function schedHtml() {
     var b = S.boot, list = b.mySched || [], h = '', pd = b.pending || [];
-    if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 天的打卡需要說明：' +
+    if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 天的打卡需要說明或回報：' +
       pd.slice(0, 3).map(function (x) { return x.date.slice(5).replace('-', '/') + '（' + x.wk + '）'; }).join('、') + (pd.length > 3 ? ' 等' : '') + '</span>' +
       '<button class="btn sm" id="gPend" style="margin-left:auto">現在補</button></div>';
     if (list.length) h += '<div class="card" style="padding:12px 18px"><b>🗓️ 我的調班</b>' + list.map(function (x) {
@@ -2298,30 +2314,36 @@ var Demo = null;
   }
   function homeCard() {
     var hm = S.boot.home; if (!hm) return '';
-    var st = hm.out ? '已結束 ' + esc(hm.in) + '–' + esc(hm.out) : hm.in ? '進行中，' + esc(hm.in) + ' 開始' : '尚未開始';
+    var st = hm.done ? '已回報 ' + esc(hm.in) + '–' + esc(hm.out) + (hm.content ? '：' + esc(hm.content) : '') : hm.canReport ? '完成後請回報' : esc(hm.start) + ' 開始';
     return '<div class="card" style="border-left:4px solid #D53F8C"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b>🏠 今天在家調班 ' + esc(hm.start + '–' + hm.end) + '</b>' +
       '<span class="muted small">' + st + '</span><span class="sp" style="flex:1"></span>' +
-      '<button class="btn" id="hS"' + (hm.canStart ? '' : ' disabled') + '>開始</button>' +
-      '<button class="btn" id="hE" style="background:#2C5282"' + (hm.canEnd ? '' : ' disabled') + '>' + (hm.out ? '重新結束' : '結束') + '</button></div>' +
+      '<button class="btn" id="hD"' + (hm.canReport ? '' : ' disabled') + '>' + (hm.done ? '修改回報' : '回報完成') + '</button></div>' +
       (hm.note ? '<div class="small muted" style="margin-top:6px">' + esc(hm.note) + '</div>' : '') +
-      '<div class="small muted" style="margin-top:6px">在家調班手機也可以打卡；遲到會計算，沒有餐費。</div></div>';
+      '<div class="small muted" style="margin-top:6px">做完後按「回報完成」，填實際時間和做了什麼；手機也可以回報。沒有餐費。</div></div>';
   }
   function bindHome() {
-    var a = document.getElementById('hS'); if (a && !a.disabled) a.onclick = function () { doHome('homeStart'); };
-    var e = document.getElementById('hE'); if (e && !e.disabled) e.onclick = function () { doHome('homeEnd'); };
+    var d = document.getElementById('hD'); if (d && !d.disabled) d.onclick = function () { var hm = S.boot.home; homeDoneForm(hm.date, hm, '').then(reboot).catch(showErr); };
     var gq = document.getElementById('gPend'); if (gq) gq.onclick = function () { handlePending().then(function () { renderShell(); markNav(); renderPage(); }); };
     var gp = document.getElementById('gPaper'); if (gp) gp.onclick = function (ev) { ev.preventDefault(); go('paper', { f: 'pending' }); };
   }
-  function doHome(action) {
-    spin(true, '處理中…');
-    var dev = S.mobile ? 'mobile' : 'desktop';
-    var send = function (l) {
-      return api(action, { lat: l ? l.lat : '', lng: l ? l.lng : '', acc: l ? l.acc : '', device: dev, ua: uaShort() });
-    };
-    getLoc().then(send, function () { return send(null); }).then(function (r) {
-      spin(false);
-      return doneBox({ time: r.time, side: '', note: r.note }, action === 'homeStart' ? '在家調班開始' : '在家調班結束').then(afterPunch);
-    }).catch(function (e) { spin(false); showErr(e); });
+  /* 在家調班完成回報：回傳 Promise；按取消會丟出 quietErr */
+  function homeDoneForm(date, hm, head, cancelText) {
+    return askForm({
+      title: '在家調班完成回報', okText: '回報', cancelText: cancelText || '取消',
+      message: '<b>' + esc(date) + '</b> 排定 ' + esc(hm.start + '–' + hm.end) + '。' + (head || '') +
+        '<br><span class="small muted">實際時間和排定時段差超過 30 分鐘，會交給主管確認。</span>',
+      fields: [
+        { key: 'start', type: 'time', label: '實際開始時間', req: true, def: hm.in || hm.start },
+        { key: 'end', type: 'time', label: '實際結束時間', req: true, def: hm.out || hm.end },
+        { key: 'note', type: 'text', label: '做了什麼（必填）', req: true, def: hm.content || '', placeholder: '例如：回覆 5 封報名信件' }
+      ],
+      validate: function (v) { return v.end <= v.start ? '結束時間要晚於開始時間' : ''; }
+    }).then(function (v) {
+      if (!v) throw quietErr();
+      return api('homeDone', { date: date, start: v.start, end: v.end, note: v.note, device: S.mobile ? 'mobile' : 'desktop' });
+    }).then(function (r) {
+      return alertBox('已回報', '<div class="note">' + esc(r.note || '') + '</div>' + (r.needConfirm ? '<div class="small muted">與排定時段差超過 30 分鐘，此筆需由主管確認。</div>' : ''));
+    });
   }
 
   function bdayHtml() {
@@ -2376,9 +2398,9 @@ var Demo = null;
   }
   function dayTags(d) {
     var t = [];
-    if (d.pending) t.push('<span class="tag bad">' + (d.pending === 'noOut' ? '缺下班卡' : '未打卡') + '</span>');
+    if (d.pending) t.push('<span class="tag bad">' + (d.pending === 'noOut' ? '缺下班卡' : d.pending === 'homeDuty' ? '在家調班未回報' : '未打卡') + '</span>');
     if (d.shift === '特殊班') t.push('<span class="tag info">特殊班 ' + esc(d.shiftStart) + '–' + esc(d.shiftEnd) + '</span>');
-    if (d.shift === '假日調班' || d.shift === '在家調班') t.push('<span class="tag ' + (d.shift === '在家調班' ? 'pink' : 'info') + '">' + d.shift + ' ' + esc(d.shiftStart) + '–' + esc(d.shiftEnd) + (d.dutyMin ? '（' + durText(d.dutyMin) + '）' : '') + '</span>');
+    if (d.shift === '假日調班' || d.shift === '在家調班') t.push('<span class="tag ' + (d.shift === '在家調班' ? 'pink' : 'info') + '">' + d.shift + ' ' + (d.shiftStart ? esc(d.shiftStart) + '–' + esc(d.shiftEnd) : '（未排班）') + (d.dutyMin ? '（' + durText(d.dutyMin) + '）' : '') + '</span>');
     if (d.meal) t.push('<span class="tag info">餐費 ' + d.meal + ' 元</span>');
     if (d.late) t.push('<span class="tag warn">遲到 ' + d.late + ' 分</span>');
     if (d.early) t.push('<span class="tag warn">早退 ' + d.early + ' 分</span>');
@@ -2489,7 +2511,7 @@ var Demo = null;
       c('假日調班', durText(s.調班分鐘), '') + c('在家調班', durText(s.在家調班分鐘), '') +
       c('紙本待核准', s.待核准, '筆', s.待核准 ? 'warn' : '') +
       c('特殊班', s.特殊班, '次') + c('遠端打卡', s.遠端打卡, '次') + c('個人留辦', s.個人留辦, '次') +
-      c('缺打卡未處理', s.缺打卡未處理, '天', s.缺打卡未處理 ? 'bad' : '') + '</div>';
+      c('缺打卡未處理', s.缺打卡未處理, '天', s.缺打卡未處理 ? 'bad' : '') + (s.在家調班未回報 ? c('在家調班未回報', s.在家調班未回報, '天', 'bad') : '') + '</div>';
   }
   function pgStats() {
     var ym = S.param.ym || curYm();
@@ -2508,7 +2530,7 @@ var Demo = null;
     var ym = curYm(), prev = (function () { var d = new Date(ym + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
     Promise.all([api('confirmLog', { ym: ym, status: '退回' }, { quiet: true }), api('confirmLog', { ym: prev, status: '退回' }, { quiet: true })]).then(function (rs) {
       var back = rs[0].items.concat(rs[1].items).filter(function (x) { return String(x.empId) === String(b.user.id); });
-      var typeName = { noOut: '缺下班卡', noIn: '缺上班卡', noRecord: '未打卡' };
+      var typeName = { noOut: '缺下班卡', noIn: '缺上班卡', noRecord: '未打卡', homeDuty: '在家調班未回報' };
       var pend = b.pending.map(function (x) { return '<div class="rec"><div class="h"><span>' + x.date + '（' + x.wk + '）</span><span class="tag bad">' + typeName[x.type] + '</span></div></div>'; }).join('');
       if (b.state.noIn) pend += '<div class="rec"><div class="h"><span>今天 ' + b.today + '</span><span class="tag bad">缺上班卡</span></div>' + (S.mobile ? '<div class="ds">請用電腦補登上班時間</div>' : '<a href="#" id="fillToday">補登上班時間</a>') + '</div>';
       var backHtml = back.map(function (x) {
@@ -2728,7 +2750,7 @@ var Demo = null;
         }).join('') + '</tr>';
       }).join('');
       setMain('<h1>月出勤總表</h1><div class="toolbar">' + monthPicker('ymM', ym) + '</div>' +
-        '<div class="legend"><span>✓ 正常</span><span>遲 遲到</span><span>早 早退</span><span>加 加班</span><span>假 請假</span><span>休 調休</span><span>調 特殊班</span><span>班 假日調班</span><span>家 在家調班</span><span>外 公出／遠端</span><span>補 補登</span><span>… 未打下班卡</span><span style="color:var(--bad)">缺 缺打卡未處理</span><span>橘框＝待確認</span></div>' +
+        '<div class="legend"><span>✓ 正常</span><span>遲 遲到</span><span>早 早退</span><span>加 加班</span><span>假 請假</span><span>休 調休</span><span>調 特殊班</span><span>班 假日調班</span><span>家 在家調班</span><span>外 公出／遠端</span><span>補 補登</span><span>… 未打下班卡</span><span style="color:var(--bad)">缺 缺打卡未處理</span><span style="color:var(--bad)">家 在家調班未回報</span><span>橘框＝待確認</span></div>' +
         '<div class="tw"><table class="mx"><thead>' + th + '</thead><tbody>' + trs + '</tbody></table></div><div class="hint">滑鼠移到格子上可以看說明，點姓名看當月明細。</div>');
       onMonth('ymM', function (v) { go('matrix', { ym: v }); });
       Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (a) { a.onclick = function (e) { e.preventDefault(); go('records', { id: a.getAttribute('data-emp'), ym: ym }); }; });
@@ -2743,7 +2765,7 @@ var Demo = null;
       var cols = [['出勤天數', '出勤天數'], ['寬限遲到', '遲到寬限(次)'], ['扣薪遲到', '遲到扣薪(次)'], ['可選擇遲到', '遲到30分↑(次)'], ['扣薪遲到分鐘', '扣薪遲到(分)'],
         ['早退次數', '早退(次)'], ['早退分鐘', '早退(分)'], ['加班核准分鐘', '加班核准(分)'], ['請假核准時數', '請假核准(時)'], ['調休核准時數', '調休核准(時)'],
         ['調班時', '調班(時)'], ['在家時', '在家調班(時)'], ['餐費核准', '餐費核准(元)'], ['待核准', '紙本待核准'], ['特殊班', '特殊班'], ['遠端打卡', '遠端'],
-        ['個人留辦', '個人留辦'], ['缺打卡未處理', '缺打卡未處理']];
+        ['個人留辦', '個人留辦'], ['缺打卡未處理', '缺打卡未處理'], ['在家調班未回報', '在家未回報']];
       setMain('<h1>月統計彙總</h1><div class="toolbar">' + monthPicker('ymU', ym) + '</div><div class="tw"><table class="t"><thead><tr><th>員工</th>' +
         cols.map(function (c) { return '<th class="num">' + c[1] + '</th>'; }).join('') + '</tr></thead><tbody>' +
         r.rows.map(function (x) { return '<tr><td><a href="#" data-emp="' + esc(x.id) + '">' + esc(x.id + ' ' + x.name) + '</a></td>' + cols.map(function (c) { x.stats.調班時 = Math.round(x.stats.調班分鐘 / 6) / 10; x.stats.在家時 = Math.round(x.stats.在家調班分鐘 / 6) / 10; var v = x.stats[c[0]]; return '<td class="num">' + (v ? v : '<span class="muted">0</span>') + '</td>'; }).join('') + '</tr>'; }).join('') +
