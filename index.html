@@ -202,14 +202,14 @@ var Core = (function () {
     '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數',
     '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因',
     '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數',
-    '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '調班內容', '餐費', '餐費類型',
+    '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '調班內容', '餐費', '餐費類型', '餐費需確認',
     '缺打卡原因', '缺打卡說明', '全日假別', '全日時數',
     '補登', '補登原因', '主管修正', '紙本確認', '需確認', '確認時間', '確認備註', '員工補充', '更新時間'];
   var LOC_COLS = ['時間', '出勤日', '員編', '姓名', '動作', '緯度', '經度', '誤差(公尺)', '距離(公尺)', '判定', '是否採用', '裝置', '備註'];
   var ATT_VISIBLE = 11;
   var IN_FIELDS = ['班別', '班別上班', '班別下班', '特殊班原因', '上班狀態', '遲到分鐘', '遲到類別', '遲到處理', '上班假別', '上班請假迄', '上班請假時數'];
   var OUT_FIELDS = ['下班時間', '下班跨日', '下班裝置', '下班緯度', '下班經度', '下班誤差', '下班距離', '下班遠端原因', '下班狀態',
-    '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數', '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '餐費', '餐費類型'];
+    '提早離開分鐘', '提早離開原因', '下班假別', '下班請假起', '下班請假時數', '加班分鐘', '系統加班分鐘', '加班原因', '調班分鐘', '餐費', '餐費類型', '餐費需確認'];
   var SCHED_COLS = ['群組ID', '日期', '開始', '結束', '地點', '員編', '姓名', '備註', '建立者', '建立時間'];
   var PAPER_COLS = ['紀錄ID', '項目', '日期', '員編', '姓名', '內容', '狀態', '登錄人', '登錄角色', '登錄時間', '主管覆核', '覆核人', '覆核時間', '簽核內容'];
   var DUTY_LOCS = ['公司', '在家'];
@@ -278,7 +278,7 @@ var Core = (function () {
       company: s['公司名稱'] || '仕新管理顧問', accMax: nm('定位誤差上限', 200), lockDate: normDate(s['已結算至']),
       idleMin: nm('閒置登出分鐘', 10), editInMin: nm('上班修改分鐘', 30),
       mealWeekday: nm('平日加班餐費', 100), mealHoliday: nm('假日調班餐費', 200),
-      slots: String(s['調班時段'] || '08:00-13:30、13:00-18:00、08:30-18:00').split(/[、,，\s]+/).map(function (x) {
+      slots: String(s['調班時段'] || '08:00-13:30、08:30-09:30、20:30-21:30').split(/[、,，\s]+/).map(function (x) {
         var m = x.match(/^(\d{1,2}:\d{2})\s*[-–~～]\s*(\d{1,2}:\d{2})$/); return m ? { start: m2t(t2m(m[1])), end: m2t(t2m(m[2])) } : null;
       }).filter(Boolean)
     };
@@ -384,8 +384,9 @@ var Core = (function () {
     if (row['班別'] === '假日調班' || row['班別'] === '在家調班') {
       var ds0 = t2m(row['班別上班']), dm = Math.max(0, outMin - Math.max(inMin, ds0 === null ? inMin : ds0));
       if (row['班別'] === '在家調班') return { prompt: 'none', dutyMin: dm };
-      if (ds0 === null) return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日未排班', slot: '', unscheduled: true };
-      return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日調班', slot: row['班別上班'] + '–' + row['班別下班'] };
+      if (ds0 === null) return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日未排班', slot: '', unscheduled: true, mealOk: false };
+      return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日調班', slot: row['班別上班'] + '–' + row['班別下班'],
+        mealOk: mealEligible(row['班別上班'], row['班別下班']) };
     }
     if (row['班別'] === '假日') {
       var w = outMin - inMin;
@@ -409,7 +410,10 @@ var Core = (function () {
     var ch = ans.choice;
     if (ev.prompt === 'dutyOut') {
       row['下班狀態'] = '假日調班';
-      if (ans.meal) { row['餐費'] = String(ev.meal); row['餐費類型'] = ev.mealType; r.paper = true; }
+      if (ans.meal) {
+        row['餐費'] = String(ev.meal); row['餐費類型'] = ev.mealType; r.paper = true;
+        if (!ev.mealOk) { row['餐費需確認'] = 'Y'; r.confirm = true; }
+      }
       return r;
     }
     if (ev.prompt === 'earlyLeave') {
@@ -459,12 +463,17 @@ var Core = (function () {
     return (uncertain ? '定位不準：' : '') + rm.type + (note ? ' ' + note : '');
   }
 
+  /* 假日調班餐費：08:00、08:30 或 13:00 開始，排定 4.5–5.5 小時的班可直接申請；其他班別申請要主管確認 */
+  function mealEligible(st, en) {
+    var a = t2m(st), b = t2m(en); if (a === null || b === null) return false;
+    return ['08:00', '08:30', '13:00'].indexOf(m2t(a)) >= 0 && b - a >= 270 && b - a <= 330;
+  }
   function homeOff(row) {   // 在家調班實際時數和排定時段差超過 30 分鐘
     if (row['班別'] !== '在家調班' || row['補登'] || !row['班別上班'] || !row['調班分鐘']) return false;
     return Math.abs(num(row['調班分鐘']) - (t2m(row['班別下班']) - t2m(row['班別上班']))) > 30;
   }
   function needConfirm(row) {
-    return row['班別'] === '特殊班' || homeOff(row) || (row['班別'] === '假日調班' && !row['班別上班']) || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
+    return row['班別'] === '特殊班' || homeOff(row) || row['餐費需確認'] === 'Y' || (row['班別'] === '假日調班' && !row['班別上班']) || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
   }
   function markConfirm(row) {
     if (needConfirm(row)) { if (row['需確認'] !== 'Y' || row['確認狀態'] !== '已確認') { row['需確認'] = 'Y'; row['確認狀態'] = '待確認'; row['確認人'] = ''; row['確認時間'] = ''; } }
@@ -502,7 +511,7 @@ var Core = (function () {
     if (os === '其他') p.push('提早離開' + row['提早離開分鐘'] + '分（' + row['提早離開原因'] + '）');
     if (os === '加班') p.push('加班' + row['加班分鐘'] + '分' + (row['系統加班分鐘'] ? '（系統計算' + row['系統加班分鐘'] + '分，本人修正）' : '') + '（' + row['加班原因'] + '）');
     if (os === '個人留辦') p.push('個人因素留辦，未申請加班');
-    if (num(row['餐費']) > 0) p.push('申請餐費 ' + row['餐費'] + ' 元（' + row['餐費類型'] + '）');
+    if (num(row['餐費']) > 0) p.push('申請餐費 ' + row['餐費'] + ' 元（' + row['餐費類型'] + (row['餐費需確認'] === 'Y' ? '，此班別需主管確認' : '') + '）');
     if (row['上班遠端原因']) p.push('上班遠端打卡：' + row['上班遠端原因']);
     if (row['下班遠端原因']) p.push('下班遠端打卡：' + row['下班遠端原因']);
     if (row['下班時間'] && !row['上班時間'] && !row['缺打卡原因']) p.push('缺上班卡');
@@ -1895,7 +1904,7 @@ var Demo = null;
       return askForm({
         title: '假日調班下班', okText: '確認下班',
         message: (ev.unscheduled ? '今天沒有排班，算<b>假日調班（未排班）</b>，需主管確認。打卡時間 <b>' : '調班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>') + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
-        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准' + (ev.unscheduled ? '，今天沒有排班需另外核准' : '') + '）' }]
+        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准' + (ev.mealOk ? '' : '；此班別的餐費申請，需主管確認') + '）' }]
       });
     }
     return Promise.resolve({});
@@ -2846,7 +2855,7 @@ var Demo = null;
           '<div style="margin-top:6px"><button class="btn ghost sm" data-ed="' + esc(x.group) + '">修改</button> <button class="btn ghost sm" data-del="' + esc(x.group) + '">刪除</button></div></div>';
       }).join('');
       setMain('<h1>調班表</h1><div class="toolbar">' + monthPicker('ymD', ym) + '<button class="btn" id="addS">＋ 新增調班</button></div>' +
-        '<div class="muted small" style="margin-bottom:8px">只能排週末或國定假日。<b>公司</b>＝假日調班（照平日打卡、可申請餐費 ' + (S.boot.meal ? S.boot.meal.holiday : 200) + ' 元）；<b>在家</b>＝在家調班（首頁會出現在家打卡區，手機也能打，沒有餐費）。</div>' +
+        '<div class="muted small" style="margin-bottom:8px;line-height:1.8">只能排在週末或國定假日。<br><b>公司</b>＝假日調班，當天到公司打卡。<br><b>在家</b>＝在家調班，不用打卡，當天首頁會出現「回報完成」按鈕，做完按一下就好。</div>' +
         (rows || '<div class="empty">這個月還沒有調班</div>'));
       onMonth('ymD', function (v) { go('sched', { ym: v }); });
       document.getElementById('addS').onclick = function () { editSched(r, null); };
@@ -2863,6 +2872,7 @@ var Demo = null;
       });
     }).catch(showErr);
   }
+  function halfHours() { var o = []; for (var m = 7 * 60; m <= 22 * 60 + 30; m += 30) o.push({ v: m2t(m), t: m2t(m) }); return o; }
   function editSched(r, g) {
     var slotOpts = r.slots.map(function (x) { return { v: x.start + '-' + x.end, t: x.start + '–' + x.end }; }).concat([{ v: 'custom', t: '自訂時段' }]);
     var cur = g ? g.start + '-' + g.end : '';
@@ -2871,8 +2881,8 @@ var Demo = null;
       fields: [
         { key: 'date', type: 'date', label: '日期（週末或國定假日）', req: true, def: g ? g.date : '' },
         { key: 'slot', type: 'select', label: '時段', req: true, options: slotOpts, def: g ? (hasSlot ? cur : 'custom') : '' },
-        { key: 'start', type: 'time', label: '開始時間', req: true, def: g ? g.start : '', show: function (v) { return v.slot === 'custom'; } },
-        { key: 'end', type: 'time', label: '結束時間', req: true, def: g ? g.end : '', show: function (v) { return v.slot === 'custom'; } },
+        { key: 'start', type: 'select', label: '開始時間', req: true, options: halfHours(), def: g ? g.start : '', show: function (v) { return v.slot === 'custom'; } },
+        { key: 'end', type: 'select', label: '結束時間', req: true, options: halfHours(), def: g ? g.end : '', show: function (v) { return v.slot === 'custom'; } },
         { key: 'loc', type: 'radio', label: '地點', req: true, def: g ? g.loc : '公司', options: [{ v: '公司', t: '公司', sub: '假日調班' }, { v: '在家', t: '在家', sub: '在家調班' }] },
         { key: 'ids', type: 'checks', label: '人員（可複選）', req: true, def: g ? g.people.map(function (p) { return p.id; }) : [], options: r.emps.map(function (e) { return { v: e.id, t: e.id + ' ' + e.name }; }) },
         { key: 'note', type: 'text', label: '備註（選填）', def: g ? g.note : '', placeholder: '例如：課程現場支援' }
