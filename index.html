@@ -2459,7 +2459,7 @@ var Demo = null;
       return askForm({
         title: '修正 ' + info.emp.name + ' ' + info.date.slice(5).replace('-', '/') + '（' + info.wk + '）',
         message: '目前：' + (info.in || info.out ? esc(info.in || '—') + ' → ' + esc(info.out || '—') : '無打卡') + (info.note ? '<br><span class="small muted">' + esc(info.note) + '</span>' : '') +
-          '<br><span class="small muted">修正後會標示「主管修正」並視為已確認，修改前後都會記在打卡明細。</span>',
+          '<br><span class="small muted">修正後會標示「主管修正」並視為已確認，修改前後都會記在操作紀錄。</span>',
         fields: [
           { key: 'mode', type: 'radio', req: true, def: info.absence ? 'absence' : 'times', options: [{ v: 'times', t: '修改上下班時間' }, { v: 'absence', t: '改為全天（公出、出差、請假、調休、其他）' }] },
           { key: 'inTime', type: 'time', label: '上班時間', def: info.in || '', show: function (v) { return v.mode === 'times'; }, req: true },
@@ -2912,7 +2912,7 @@ var Demo = null;
         '<tr><td>公司座標</td><td>' + cur.lat + ', ' + cur.lng + '</td><td>' + sg.lat + ', ' + sg.lng + '　' + mapA(sg.lat, sg.lng) + '</td><td class="small">所有點的中位數，和目前座標相差 ' + sg.shift + ' 公尺</td><td><button class="btn ghost" id="apC">套用</button></td></tr>' +
         '<tr><td>打卡範圍</td><td>' + cur.radius + ' 公尺</td><td>' + sg.radius + ' 公尺</td><td class="small">90% 的點在建議座標 ' + sg.p90 + ' 公尺內，再加 10 公尺緩衝</td><td><button class="btn ghost" id="apR">套用</button></td></tr>' +
         '<tr><td>定位誤差上限</td><td>' + cur.accMax + ' 公尺</td><td>' + sg.accMax + ' 公尺</td><td class="small">平常誤差中位數 ' + sg.accMedian + '、90% 在 ' + sg.accP90 + ' 公尺內，乘以 1.5</td><td><button class="btn ghost" id="apA">套用</button></td></tr>' +
-        '</tbody></table></div><div class="hint">建議先累積一到兩週的資料再套用。套用會立刻生效，並記在打卡明細。</div></div>';
+        '</tbody></table></div><div class="hint">建議先累積一到兩週的資料再套用。套用會立刻生效，並記在操作紀錄。</div></div>';
       var per = r.perEmp.length ? '<h2>每個人的定位狀況</h2><div class="tw" style="max-height:none"><table class="t"><thead><tr><th>員工</th><th class="num">定位筆數</th><th class="num">誤差中位數</th><th class="num">距離中位數</th><th class="num">定位失敗</th></tr></thead><tbody>' +
         r.perEmp.map(function (x) { return '<tr><td>' + esc(x.id + ' ' + x.name) + '</td><td class="num">' + x.n + '</td><td class="num">' + (x.accMedian === null ? '' : '±' + x.accMedian) + '</td><td class="num">' + (x.distMedian === null ? '' : fmtDist(x.distMedian)) + '</td><td class="num">' + (x.fail || '') + '</td></tr>'; }).join('') +
         '</tbody></table></div>' : '';
