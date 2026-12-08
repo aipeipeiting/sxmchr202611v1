@@ -183,6 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
+var APP_VERSION = '2026-12-09 02:02';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -1031,7 +1032,7 @@ var Core = (function () {
             noIn: !!(tr && tr['下班時間'] && !tr['上班時間'] && !tr['缺打卡原因']), absence: tr ? tr['缺打卡原因'] : '',
             editUntil: ed ? ed.until : '', overnight: yr0 ? { date: normDate(yr0['日期']), in: yr0['上班時間'], out: yr0['下班時間'] } : null },
           pending: pend, confirmCount: nConfirm, lockDate: c.lockDate, birthdays: monthBirthdays(), birthdayAlerts: canView(u) ? birthdayAlerts() : [],
-          mySched: mySched(), home: homeState(tr), paperMine: paperCount(true), paperAll: canView(u) ? paperCount(false) : 0, meal: { weekday: c.mealWeekday, holiday: c.mealHoliday },
+          version: typeof APP_VERSION !== 'undefined' ? APP_VERSION : '', mySched: mySched(), home: homeState(tr), paperMine: paperCount(true), paperAll: canView(u) ? paperCount(false) : 0, meal: { weekday: c.mealWeekday, holiday: c.mealHoliday },
           lists: { slots: c.slots, dutyLocs: DUTY_LOCS, leaveTypes: c.leaveTypes, adjustReasons: ADJUST_REASONS, remoteTypes: REMOTE_TYPES, uncertainTypes: UNCERTAIN_TYPES, missingKinds: MISSING_KINDS },
           notice: c.notice, rules: { start: m2t(c.start), end: m2t(c.end), lunchS: m2t(c.lunchS), lunchE: m2t(c.lunchE), grace: c.grace, otBuffer: c.otBuffer, idleMin: c.idleMin, editInMin: c.editInMin } };
       }
@@ -2197,7 +2198,7 @@ var Demo = null;
       '<div class="err" id="lerr"></div><button class="btn" style="width:100%;margin-top:8px" id="lgo">登入</button>' +
       (DEMO ? '<div class="hint" style="margin-top:12px">示範模式：直接按「登入」即可，身分請用上方黃色列切換。</div>' : '') +
       '<div style="text-align:center;margin-top:14px"><a href="#" id="forgot">忘記密碼？</a></div>' +
-      '</div></div>';
+      '<div class="small muted" style="margin-top:14px;text-align:center">網頁版本 ' + esc(webVer()) + '</div></div></div>';
     var go = function () {
       var id = document.getElementById('lid').value.trim(), pw = document.getElementById('lpw').value;
       if (!DEMO && (!id || !pw)) { document.getElementById('lerr').textContent = '請輸入員編和密碼'; return; }
@@ -2280,7 +2281,7 @@ var Demo = null;
     $app.innerHTML = '<div class="topbar"><div class="brand">SXMC 小夥伴<small>' + (S.mobile ? '手機版' : '') + '</small></div><div class="sp"></div>' +
       '<div class="who">' + esc(u.id + ' ' + u.name) + (S.mobile ? '' : '・' + roleName(u.role)) + '</div><button class="tbtn" id="lo">登出</button></div>' +
       (S.boot.notice ? '<div class="testbar">⚠️ ' + esc(S.boot.notice) + '</div>' : '') +
-      '<div class="layout"><nav class="side">' + side + '</nav><main class="main" id="main"></main></div>' +
+      '<div class="layout"><nav class="side">' + side + verHtml() + '</nav><main class="main" id="main"></main></div>' +
       '<nav class="bnav">' + bottom.map(function (x) { return '<a href="#" data-k="' + x.k + '"><span class="ic">' + x.ic + '</span>' + x.t + (x.badge ? '<span class="badge">' + x.badge + '</span>' : '') + '</a>'; }).join('') + '</nav>';
     document.getElementById('lo').onclick = function () { logout(); };
     Array.prototype.forEach.call($app.querySelectorAll('[data-k]'), function (a) { a.onclick = function (e) { e.preventDefault(); go(a.getAttribute('data-k')); }; });
@@ -2386,6 +2387,14 @@ var Demo = null;
   }
 
   /* ---------- 排班提醒、在家調班、紙本提醒 ---------- */
+  /* 版本：網頁和後端（Code.gs）各自的版本；不一致時提醒主管 */
+  function webVer() { return typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''; }
+  function verHtml() {
+    var w = webVer(), g = (S.boot && S.boot.version) || '';
+    var bad = !DEMO && w && g !== w;
+    return '<div class="small muted" style="padding:16px 12px 8px;line-height:1.7">網頁版本 ' + esc(w || '—') + '<br>後端版本 ' +
+      (g ? esc(g) : '舊版') + (bad && isMgr() ? '<br><span style="color:var(--bad)">⚠️ 版本不一致，請確認 Code.gs 已更新並重新部署</span>' : '') + '</div>';
+  }
   function schedHtml() {
     var b = S.boot, list = b.mySched || [], h = '', pd = b.pending || [];
     if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 筆打卡需要說明或回報：' +
@@ -2478,7 +2487,7 @@ var Demo = null;
     setMain('<h1>管理</h1><div class="card">' + btn('gB', '👥 今日出勤') +
       (isMgr() ? btn('gC', '✔️ 待確認' + (b.confirmCount ? ' <span class="badge">' + b.confirmCount + '</span>' : '')) : '') +
       btn('gS', '🗓️ 調班表') + btn('gL', '🗂️ 確認紀錄') + btn('gA', '🔑 員工帳號') + btn('gP', '🔒 修改密碼') + '</div>' +
-      '<div class="note small">月出勤總表、月統計彙總、紙本對帳、匯出 Excel 請用電腦查看。</div>');
+      '<div class="note small">月出勤總表、' + (isMgr() ? '月統計彙總、' : '') + '紙本確認、匯出 Excel 請用電腦查看。</div>' + verHtml());
     [['gB', 'board'], ['gC', 'confirm'], ['gS', 'sched'], ['gL', 'clog'], ['gA', 'accounts'], ['gP', 'password']].forEach(function (x) {
       var el = document.getElementById(x[0]); if (el) el.onclick = function (e) { e.preventDefault(); go(x[1]); };
     });
