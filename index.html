@@ -2138,7 +2138,7 @@ var Demo = null;
     if (it.type === 'noIn') {
       p = doFillIn(it.date, false, head).then(function () { return null; });
     } else if (it.type === 'homeDuty') {
-      p = homeDoneForm(it.date, it, '（' + it.wk + '）還沒有回報。' + head, skip.cancelText);
+      p = homeDoneForm(it.date + '（' + it.wk + '）', it, '，還沒有回報。' + head, skip.cancelText, it.date);
     } else if (it.type === 'noRecord') {
       p = askForm({
         title: '請說明未打卡的原因', cancelText: skip.cancelText,
@@ -2177,7 +2177,7 @@ var Demo = null;
       return api('bootstrap', {}, { quiet: true }).then(function (b) {
         S.boot = b;
         var n = (b.pending || [])[0];
-        if (n && n.date === it.date && n.type === it.type) return;   // 這筆按了稍後再補
+        if (n && n.date === it.date && n.type === it.type && (n.start || '') === (it.start || '')) return;   // 這筆按了稍後再補
         return handlePending();
       });
     }, function (e) {
@@ -2388,8 +2388,8 @@ var Demo = null;
   /* ---------- 排班提醒、在家調班、紙本提醒 ---------- */
   function schedHtml() {
     var b = S.boot, list = b.mySched || [], h = '', pd = b.pending || [];
-    if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 天的打卡需要說明或回報：' +
-      pd.slice(0, 3).map(function (x) { return x.date.slice(5).replace('-', '/') + '（' + x.wk + '）'; }).join('、') + (pd.length > 3 ? ' 等' : '') + '</span>' +
+    if (pd.length) h += '<div class="note bad" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>⏰ 您有 <b>' + pd.length + '</b> 筆打卡需要說明或回報：' +
+      pd.slice(0, 3).map(function (x) { return x.date.slice(5).replace('-', '/') + '（' + x.wk + '）' + (x.type === 'homeDuty' ? '在家調班 ' + x.start + '–' + x.end : ''); }).join('、') + (pd.length > 3 ? ' 等' : '') + '</span>' +
       '<button class="btn sm" id="gPend" style="margin-left:auto">現在補</button></div>';
     if (list.length) h += '<div class="card" style="padding:12px 18px"><b>🗓️ 我的調班</b>' + list.map(function (x) {
       return '<div class="small" style="margin-top:4px">' + esc(x.date.slice(5).replace('-', '/')) + '（' + x.wk + '）' + esc(x.start + '–' + x.end) + '　' +
@@ -2420,10 +2420,11 @@ var Demo = null;
     var gp = document.getElementById('gPaper'); if (gp) gp.onclick = function (ev) { ev.preventDefault(); go('paper', { f: 'pending' }); };
   }
   /* 在家調班完成回報：回傳 Promise；按取消會丟出 quietErr */
-  function homeDoneForm(date, hm, head, cancelText) {
+  function homeDoneForm(label, hm, head, cancelText, ds) {
+    var date = ds || label;
     return askForm({
       title: '在家調班回報', okText: '回報', cancelText: cancelText || '取消',
-      message: '<b>' + esc(date) + '</b> 排定 ' + esc(hm.start + '–' + hm.end) + (head || ''),
+      message: '<b>' + esc(label) + '</b> 排定 ' + esc(hm.start + '–' + hm.end) + (head || ''),
       fields: [
         { key: 'mode', type: 'radio', req: true, def: hm.done && (hm.in !== hm.start || hm.out !== hm.end) ? 'actual' : '', options: [{ v: 'sched', t: '照排定時間' }, { v: 'actual', t: '輸入實際時間' }] },
         { key: 'start', type: 'time', label: '開始', req: true, def: hm.in || hm.start, show: function (v) { return v.mode === 'actual'; } },
