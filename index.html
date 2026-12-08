@@ -637,7 +637,9 @@ var Core = (function () {
   }
 
   /* ---------- 統計 ---------- */
-  /* ---------- 紙本核准 ---------- */
+  /* ---------- 紙本確認（管理者確認同仁已交紙本、主管已簽准） ---------- */
+  var P_PEND = '待交紙本', P_OK = '已簽准', P_NO = '未簽准';
+  function normPaper(st) { st = String(st || ''); return st === '已核准' || st === P_OK ? P_OK : st === '不核准' || st === P_NO ? P_NO : P_PEND; }
   function paperMap(db) { var m = {}; (db.paperRows ? db.paperRows() : []).forEach(function (r) { m[r['紀錄ID'] + ':' + r['項目']] = r; }); return m; }
   function paperItems(r) {
     var out = [];
@@ -654,7 +656,7 @@ var Core = (function () {
     return out;
   }
   function itemRec(pm, r, it) { var rec = pm[r['紀錄ID'] + ':' + it.key]; return rec && rec['簽核內容'] === it.sig ? rec : null; }
-  function itemStatus(pm, r, it) { var rec = itemRec(pm, r, it); return rec && rec['狀態'] ? rec['狀態'] : '待核准'; }
+  function itemStatus(pm, r, it) { var rec = itemRec(pm, r, it); return normPaper(rec && rec['狀態']); }
 
   function statsOf(rows, pend, pm) {
     var pendingCount = Array.isArray(pend) ? pend.filter(function (x) { return x.type !== 'homeDuty'; }).length : (pend || 0);
@@ -676,8 +678,8 @@ var Core = (function () {
       if (r['下班狀態'] === '早退') { s.早退次數++; s.早退分鐘 += num(r['提早離開分鐘']); }
       if (num(r['加班分鐘']) > 0) s.加班次數++;
       paperItems(r).forEach(function (it) {
-        var st = itemStatus(pm, r, it), ok = st === '已核准';
-        if (st === '待核准') s.待核准++; if (st === '不核准') s.不核准++;
+        var st = itemStatus(pm, r, it), ok = st === P_OK;
+        if (st === P_PEND) s.待核准++; if (st === P_NO) s.不核准++;
         if (it.kind === '加班') { s.加班分鐘 += it.qty; if (ok) s.加班核准分鐘 += it.qty; }
         if (it.kind === '請假') { s.請假時數 += it.qty; if (ok) s.請假核准時數 += it.qty; }
         if (it.kind === '調休') { s.調休時數 += it.qty; if (ok) s.調休核准時數 += it.qty; }
@@ -926,7 +928,7 @@ var Core = (function () {
         if (!pi[String(r['員編'])]) return;
         if (mine && String(r['員編']) !== String(u.id)) return;
         if (locked(c, r['日期'])) return;
-        paperItems(r).forEach(function (it) { if (itemStatus(pm, r, it) === '待核准') n++; });
+        paperItems(r).forEach(function (it) { if (itemStatus(pm, r, it) === P_PEND) n++; });
       });
       return n;
     }
@@ -1281,15 +1283,15 @@ var Core = (function () {
         db.att().forEach(function (r) {
           if (normDate(r['日期']).slice(0, 7) !== ym11 || !pi11[String(r['員編'])]) return;
           paperItems(r).forEach(function (it) {
-            var rec = itemRec(pm11, r, it), st = rec && rec['狀態'] ? rec['狀態'] : '待核准';
+            var rec = itemRec(pm11, r, it), st = normPaper(rec && rec['狀態']);
             var x = { key: r['紀錄ID'] + ':' + it.key, date: normDate(r['日期']), wk: wk(normDate(r['日期'])), id: r['員編'], name: r['姓名'], kind: it.kind, item: it.label,
               status: st, by: rec ? rec['登錄人'] : '', byRole: rec ? rec['登錄角色'] : '', at: rec ? rec['登錄時間'] : '',
               reviewed: rec ? rec['主管覆核'] === 'Y' : false, reviewBy: rec ? rec['覆核人'] : '', reviewAt: rec ? rec['覆核時間'] : '',
               unscheduled: r['餐費類型'] === '假日未排班' && it.kind === '餐費', locked: locked(c, r['日期']), own: String(r['員編']) === String(u.id) };
             x.canSet = !x.locked && !x.own && (isMgr(u) || !(rec && rec['登錄角色'] === '主管'));
-            x.needReview = st !== '待核准' && rec && rec['登錄角色'] === '管理者' && !x.reviewed;
+            x.needReview = st !== P_PEND && rec && rec['登錄角色'] === '管理者' && !x.reviewed;
             var pe = per11[x.id] = per11[x.id] || { id: x.id, name: x.name, pending: 0, rejected: 0, total: 0 };
-            pe.total++; if (st === '待核准') pe.pending++; if (st === '不核准') pe.rejected++;
+            pe.total++; if (st === P_PEND) pe.pending++; if (st === P_NO) pe.rejected++;
             out11.push(x);
           });
         });
@@ -1301,13 +1303,13 @@ var Core = (function () {
         needView(u);
         if (action === 'reviewPaper') needMgr(u);
         var keys = p.keys || [], st12 = p.status, n12 = 0, done12 = [], pm12 = paperMap(db);
-        if (action === 'setPaper' && ['已核准', '不核准', '待核准'].indexOf(st12) < 0) fail('狀態不正確');
+        if (action === 'setPaper') { if (['已核准', '不核准', '待核准', P_OK, P_NO, P_PEND].indexOf(st12) < 0) fail('狀態不正確'); st12 = normPaper(st12); }
         if (!db.savePaper) fail('無法儲存');
         var byId = {}; db.att().forEach(function (r) { byId[r['紀錄ID']] = r; });
         keys.forEach(function (k) {
           var sp = String(k).split(':'), r = byId[sp[0]]; if (!r) return;
           var it = paperItems(r).filter(function (x) { return x.key === sp[1]; })[0]; if (!it) return;
-          if (String(r['員編']) === String(u.id)) fail('不能核准自己的項目');
+          if (String(r['員編']) === String(u.id)) fail('不能登錄自己的項目，請由主管處理');
           needOpen(c, r['日期']);
           var rec = pm12[k] || null, cur = rec && rec['簽核內容'] === it.sig ? rec : null;
           if (action === 'setPaper') {
@@ -1324,7 +1326,7 @@ var Core = (function () {
           }
           n12++; done12.push(r['姓名'] + ' ' + md(r['日期']) + ' ' + it.label);
         });
-        if (n12) log(action === 'setPaper' ? '紙本核准' : '主管覆核', {}, (action === 'setPaper' ? st12 : '覆核') + '：' + done12.join('、'));
+        if (n12) log(action === 'setPaper' ? '紙本確認' : '主管覆核', {}, (action === 'setPaper' ? st12 : '覆核') + '：' + done12.join('、'));
         return { ok: true, count: n12 };
       }
 
@@ -1572,10 +1574,10 @@ var Core = (function () {
           var tags = [];
           paperItems(r).forEach(function (it) {
             var st = itemStatus(pm, r, it);
-            if (st === '已核准') {
+            if (st === P_OK) {
               if (it.kind === '加班') ln.ot += it.qty; if (it.kind === '請假') ln.leaveH += it.qty;
               if (it.kind === '調休') ln.compH += it.qty; if (it.kind === '餐費') ln.meal += it.qty;
-            } else tags.push(it.kind + (st === '不核准' ? '不核准' : '待核准'));
+            } else tags.push(it.kind + (st === P_NO ? '未簽准' : '待交紙本'));
           });
           if (tags.length) note += '（' + tags.join('、') + '）';
           ln.late = rowLate(r); ln.early = rowEarly(r);
@@ -1888,7 +1890,7 @@ var Demo = null;
             hint: '中間如果有離開（例如吃飯），請扣掉。不可超過系統計算的 ' + ev.otMin + ' 分鐘。' },
           { key: 'reason', type: 'text', label: '加班原因（必填）', show: function (v) { return v.choice === 'ot'; }, req: true },
           { key: 'meal', type: 'check', show: function (v) { return v.choice === 'ot' && !!ev.meal; },
-            label: ev.mealType === '假日未排班' ? '申請餐費 ' + ev.meal + ' 元（今天沒有排班，需另外核准）' : '申請加班餐費 ' + ev.meal + ' 元' },
+            label: ev.mealType === '假日未排班' ? '申請餐費 ' + ev.meal + ' 元（今天沒有排班，需另外簽准）' : '申請加班餐費 ' + ev.meal + ' 元' },
           paperField(function (v) { return v.choice === 'ot' && +v.otMin > 0; })
         ],
         validate: function (v) {
@@ -1904,7 +1906,7 @@ var Demo = null;
       return askForm({
         title: '假日調班下班', okText: '確認下班',
         message: (ev.unscheduled ? '今天沒有排班，算<b>假日調班（未排班）</b>，需主管確認。打卡時間 <b>' : '調班時段 <b>' + esc(ev.slot) + '</b>，打卡時間 <b>') + timeStr + '</b>，本次調班 <b>' + durText(ev.dutyMin) + '</b>。' + extra,
-        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需紙本核准' + (ev.mealOk ? '' : '；此班別的餐費申請，需主管確認') + '）' }]
+        fields: [{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需交紙本' + (ev.mealOk ? '' : '；此班別的餐費申請，需主管確認') + '）' }]
       });
     }
     return Promise.resolve({});
@@ -2174,7 +2176,7 @@ var Demo = null;
       if (!mob) {
         it.push({ k: 'matrix', t: '月出勤總表', ic: '📆' });
         if (isMgr()) it.push({ k: 'summary', t: '月統計彙總', ic: '📋' });
-        it.push({ k: 'paper', t: '紙本核准', ic: '📄', badge: S.boot.paperAll });
+        it.push({ k: 'paper', t: '紙本確認', ic: '📄', badge: S.boot.paperAll });
         if (isMgr()) it.push({ k: 'distance', t: '定位分析', ic: '📍' });
         it.push({ k: 'export', t: '匯出與月結', ic: '⬇️' });
       }
@@ -2319,8 +2321,8 @@ var Demo = null;
         (x.loc === '在家' ? '<span class="tag pink">在家調班</span>' : '<span class="tag info">假日調班（公司）</span>') + (x.note ? '　' + esc(x.note) : '') +
         (x.date === b.today ? '　<b>今天</b>' : '') + '</div>';
     }).join('') + '</div>';
-    if (b.paperMine) h += '<div class="note warn" style="margin-bottom:12px">📄 您有 <b>' + b.paperMine + '</b> 筆加班／請假／調休／餐費還沒核准，請記得交紙本申請。</div>';
-    if (b.paperAll && isView()) h += '<div class="note" style="margin-bottom:12px">📄 全公司還有 <b>' + b.paperAll + '</b> 筆紙本待核准。' + (S.mobile ? '' : ' <a href="#" id="gPaper">前往紙本核准</a>') + '</div>';
+    if (b.paperMine) h += '<div class="note warn" style="margin-bottom:12px">📄 您有 <b>' + b.paperMine + '</b> 筆加班／請假／調休／餐費<b>還沒交紙本</b>，請記得交申請。</div>';
+    if (b.paperAll && isView()) h += '<div class="note" style="margin-bottom:12px">📄 全公司還有 <b>' + b.paperAll + '</b> 筆紙本還沒交。' + (S.mobile ? '' : ' <a href="#" id="gPaper">前往紙本確認</a>') + '</div>';
     return h;
   }
   function homeCard() {
@@ -2516,11 +2518,11 @@ var Demo = null;
       c('遲到 30 分以上', s.可選擇遲到, '次', s.可選擇遲到 ? 'bad' : '') +
       c('扣薪遲到分鐘', s.扣薪遲到分鐘, '分', s.扣薪遲到分鐘 ? 'bad' : '') +
       c('早退', s.早退次數, '次', s.早退次數 ? 'warn' : '') +
-      c('加班（申報／已核准）', s.加班分鐘 + ' / ' + s.加班核准分鐘, '分') +
-      c('請假（申報／已核准）', s.請假時數 + ' / ' + s.請假核准時數, '小時') + c('調休（申報／已核准）', s.調休時數 + ' / ' + s.調休核准時數, '小時') +
-      c('餐費（申報／已核准）', s.餐費 + ' / ' + s.餐費核准, '元') +
+      c('加班（申報／已簽准）', s.加班分鐘 + ' / ' + s.加班核准分鐘, '分') +
+      c('請假（申報／已簽准）', s.請假時數 + ' / ' + s.請假核准時數, '小時') + c('調休（申報／已簽准）', s.調休時數 + ' / ' + s.調休核准時數, '小時') +
+      c('餐費（申報／已簽准）', s.餐費 + ' / ' + s.餐費核准, '元') +
       c('假日調班', durText(s.調班分鐘), '') + c('在家調班', durText(s.在家調班分鐘), '') +
-      c('紙本待核准', s.待核准, '筆', s.待核准 ? 'warn' : '') +
+      c('待交紙本', s.待核准, '筆', s.待核准 ? 'warn' : '') +
       c('特殊班', s.特殊班, '次') + c('遠端打卡', s.遠端打卡, '次') + c('個人留辦', s.個人留辦, '次') +
       c('缺打卡未處理', s.缺打卡未處理, '天', s.缺打卡未處理 ? 'bad' : '') + (s.在家調班未回報 ? c('在家調班未回報', s.在家調班未回報, '天', 'bad') : '') + '</div>';
   }
@@ -2529,7 +2531,7 @@ var Demo = null;
     setMain('<h1>本月統計</h1><div class="empty">載入中…</div>');
     api('myMonth', { ym: ym }, { quiet: true }).then(function (r) {
       setMain('<h1>本月統計</h1><div class="toolbar">' + monthPicker('ymS', ym) + '</div>' + statCards(r.stats) +
-        '<div class="hint">加班、請假、調休、餐費要紙本核准後才算數；「已核准」才會進入薪資計算。</div>');
+        '<div class="hint">加班、請假、調休、餐費要交紙本、主管簽准後才算數；「已簽准」的才會進入薪資計算。</div>');
       onMonth('ymS', function (v) { go('stats', { ym: v }); });
     }).catch(showErr);
   }
@@ -2774,56 +2776,56 @@ var Demo = null;
     setMain('<h1>月統計彙總</h1><div class="empty">載入中…</div>');
     api('summary', { ym: ym }, { quiet: true }).then(function (r) {
       var cols = [['出勤天數', '出勤天數'], ['寬限遲到', '遲到寬限(次)'], ['扣薪遲到', '遲到扣薪(次)'], ['可選擇遲到', '遲到30分↑(次)'], ['扣薪遲到分鐘', '扣薪遲到(分)'],
-        ['早退次數', '早退(次)'], ['早退分鐘', '早退(分)'], ['加班核准分鐘', '加班核准(分)'], ['請假核准時數', '請假核准(時)'], ['調休核准時數', '調休核准(時)'],
-        ['調班時', '調班(時)'], ['在家時', '在家調班(時)'], ['餐費核准', '餐費核准(元)'], ['待核准', '紙本待核准'], ['特殊班', '特殊班'], ['遠端打卡', '遠端'],
+        ['早退次數', '早退(次)'], ['早退分鐘', '早退(分)'], ['加班核准分鐘', '加班已簽准(分)'], ['請假核准時數', '請假已簽准(時)'], ['調休核准時數', '調休已簽准(時)'],
+        ['調班時', '調班(時)'], ['在家時', '在家調班(時)'], ['餐費核准', '餐費已簽准(元)'], ['待核准', '待交紙本'], ['特殊班', '特殊班'], ['遠端打卡', '遠端'],
         ['個人留辦', '個人留辦'], ['缺打卡未處理', '缺打卡未處理'], ['在家調班未回報', '在家未回報']];
       setMain('<h1>月統計彙總</h1><div class="toolbar">' + monthPicker('ymU', ym) + '</div><div class="tw"><table class="t"><thead><tr><th>員工</th>' +
         cols.map(function (c) { return '<th class="num">' + c[1] + '</th>'; }).join('') + '</tr></thead><tbody>' +
         r.rows.map(function (x) { return '<tr><td><a href="#" data-emp="' + esc(x.id) + '">' + esc(x.id + ' ' + x.name) + '</a></td>' + cols.map(function (c) { x.stats.調班時 = Math.round(x.stats.調班分鐘 / 6) / 10; x.stats.在家時 = Math.round(x.stats.在家調班分鐘 / 6) / 10; var v = x.stats[c[0]]; return '<td class="num">' + (v ? v : '<span class="muted">0</span>') + '</td>'; }).join('') + '</tr>'; }).join('') +
-        '</tbody></table></div><div class="hint">加班、請假、調休、餐費只算「已核准」的數字。會計發薪請用「匯出 Excel」，一人一頁。</div>');
+        '</tbody></table></div><div class="hint">加班、請假、調休、餐費只算「已簽准」的數字。會計發薪請用「匯出 Excel」，一人一頁。</div>');
       onMonth('ymU', function (v) { go('summary', { ym: v }); });
       Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (a) { a.onclick = function (e) { e.preventDefault(); go('records', { id: a.getAttribute('data-emp'), ym: ym }); }; });
     }).catch(showErr);
   }
 
-  /* ---------- 頁面：紙本核准 ---------- */
+  /* ---------- 頁面：紙本確認 ---------- */
   function pgPaper() {
     var ym = S.param.ym || curYm(), f = S.param.f || 'pending', emp = S.param.emp || '';
-    setMain('<h1>紙本核准</h1><div class="empty">載入中…</div>');
+    setMain('<h1>紙本確認</h1><div class="empty">載入中…</div>');
     api('paper', { ym: ym }, { quiet: true }).then(function (r) {
-      var stTag = { '待核准': 'warn', '已核准': 'ok', '不核准': 'bad' };
+      var stTag = { '待交紙本': 'warn', '已簽准': 'ok', '未簽准': 'bad' };
       var list = r.items.filter(function (x) {
         if (emp && String(x.id) !== String(emp)) return false;
-        if (f === 'pending') return x.status === '待核准';
+        if (f === 'pending') return x.status === '待交紙本';
         if (f === 'review') return x.needReview;
-        if (f === 'done') return x.status !== '待核准';
+        if (f === 'done') return x.status !== '待交紙本';
         return true;
       });
       var nRev = r.items.filter(function (x) { return x.needReview; }).length;
       var fbtn = function (k, t) { return '<button class="btn ' + (f === k ? '' : 'ghost') + ' sm" data-f="' + k + '">' + t + '</button>'; };
       var per = r.perEmp.map(function (p) {
         return '<a href="#" class="tag ' + (p.pending ? 'warn' : 'ok') + '" data-emp="' + esc(p.id) + '" style="margin:0 6px 6px 0;' + (String(emp) === String(p.id) ? 'outline:2px solid #1F3A5F' : '') + '">' +
-          esc(p.id + ' ' + p.name) + '　待核准 ' + p.pending + ' / ' + p.total + '</a>';
+          esc(p.id + ' ' + p.name) + '　待交紙本 ' + p.pending + ' / ' + p.total + '</a>';
       }).join('');
       var rows = list.map(function (x) {
         var who = x.by ? esc(x.by) + '（' + esc(x.byRole) + '）' + esc(String(x.at).slice(5, 16)) : '';
         if (x.reviewed && x.byRole !== '主管') who += '<br><span class="small">主管覆核：' + esc(x.reviewBy) + ' ' + esc(String(x.reviewAt).slice(5, 16)) + '</span>';
         var acts = '';
         if (x.canSet) {
-          if (x.status !== '已核准') acts += '<button class="btn sm" data-k="' + esc(x.key) + '" data-s="已核准">核准</button> ';
-          if (x.status !== '不核准') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="不核准">不核准</button> ';
-          if (x.status !== '待核准') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="待核准">改回待核准</button> ';
+          if (x.status !== '已簽准') acts += '<button class="btn sm" data-k="' + esc(x.key) + '" data-s="已簽准">已收到簽准</button> ';
+          if (x.status !== '未簽准') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="未簽准">主管未准</button> ';
+          if (x.status !== '待交紙本') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="待交紙本">改回待交</button> ';
         } else acts = '<span class="small muted">' + (x.locked ? '已月結' : x.own ? '自己的項目' : '主管已處理') + '</span>';
         if (x.needReview && isMgr()) acts += '<button class="btn sm" style="background:#2C5282" data-rv="' + esc(x.key) + '">覆核無誤</button>';
         return '<tr><td><input type="checkbox" class="pk" value="' + esc(x.key) + '"' + (x.canSet ? '' : ' disabled') + '></td><td>' + x.date.slice(5).replace('-', '/') + '（' + x.wk + '）</td><td>' + esc(x.id + ' ' + x.name) + '</td>' +
           '<td>' + esc(x.kind) + '</td><td>' + esc(x.item) + (x.unscheduled ? ' <span class="tag bad">未排班</span>' : '') + '</td>' +
           '<td><span class="tag ' + stTag[x.status] + '">' + x.status + '</span>' + (x.needReview ? ' <span class="tag info">待覆核</span>' : '') + '</td><td class="small">' + who + '</td><td style="white-space:nowrap">' + acts + '</td></tr>';
       }).join('');
-      setMain('<h1>紙本核准</h1><div class="toolbar">' + monthPicker('ymP', ym) + fbtn('pending', '待核准') + (isMgr() ? fbtn('review', '待覆核' + (nRev ? ' (' + nRev + ')' : '')) : '') + fbtn('done', '已處理') + fbtn('all', '全部') + '</div>' +
-        '<div class="muted small" style="margin-bottom:8px">收到紙本後，依紙本主管簽核結果登錄。只有「已核准」的加班、請假、調休、餐費才會算進 Excel。' +
+      setMain('<h1>紙本確認</h1><div class="toolbar">' + monthPicker('ymP', ym) + fbtn('pending', '待交紙本') + (isMgr() ? fbtn('review', '待覆核' + (nRev ? ' (' + nRev + ')' : '')) : '') + fbtn('done', '已處理') + fbtn('all', '全部') + '</div>' +
+        '<div class="muted small" style="margin-bottom:8px">收到同仁的紙本後，依上面主管的簽核結果勾選。只有「已簽准」的加班、請假、調休、餐費才會算進 Excel。' +
         (isMgr() ? '管理者登錄的項目會出現在「待覆核」，主管可以覆核或直接修改。' : '主管已處理的項目不能修改。') + '</div>' +
         (per ? '<div style="margin-bottom:8px">' + per + (emp ? '<a href="#" data-emp="" class="small">顯示全部人</a>' : '') + '</div>' : '') +
-        (list.length ? '<div class="row" style="margin-bottom:8px"><button class="btn sm" id="bAp">勾選的全部核准</button></div><div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="pkAll"></th><th>日期</th><th>員工</th><th>類別</th><th>內容</th><th>狀態</th><th>登錄</th><th></th></tr></thead><tbody>' +
+        (list.length ? '<div class="row" style="margin-bottom:8px"><button class="btn sm" id="bAp">勾選的全部已收到</button></div><div class="tw"><table class="t"><thead><tr><th><input type="checkbox" id="pkAll"></th><th>日期</th><th>員工</th><th>類別</th><th>內容</th><th>狀態</th><th>登錄</th><th></th></tr></thead><tbody>' +
           rows + '</tbody></table></div>' : '<div class="empty">沒有符合的項目</div>'));
       onMonth('ymP', function (v) { go('paper', { ym: v, f: f, emp: emp }); });
       var reload = function () { api('bootstrap', {}, { quiet: true }).then(function (b) { S.boot = b; renderShell(); markNav(); pgPaper(); }).catch(function () { pgPaper(); }); };
@@ -2838,7 +2840,7 @@ var Demo = null;
       var ap = document.getElementById('bAp'); if (ap) ap.onclick = function () {
         var ks = Array.prototype.filter.call(document.querySelectorAll('.pk:checked'), function () { return true; }).map(function (c) { return c.value; });
         if (!ks.length) { toast('請先勾選項目'); return; }
-        set(ks, '已核准');
+        set(ks, '已簽准');
       };
     }).catch(showErr);
   }
