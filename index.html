@@ -1451,7 +1451,7 @@ var Core = (function () {
         var hr = findRow(db, me['員編'], hdd) || newRow(me, hdd, hol);
         if (hr['缺打卡原因']) fail('這天已經說明為「' + hr['缺打卡原因'] + '」，不能再回報在家調班');
         var list = homeReports(hr).filter(function (x) { return x.unsched || x.ss !== hd.start || x.se !== hd.end; });
-        var nh = { ss: hd.start, se: hd.end, s: m2t(hs), e: m2t(he), min: he - hs, reason: hreason, note: req(p.note, '請填寫做了什麼'), unsched: false };
+        var nh = { ss: hd.start, se: hd.end, s: m2t(hs), e: m2t(he), min: he - hs, reason: hreason, note: req(p.note, '請填寫工作簡述'), unsched: false };
         list.push(nh); setHomeReports(hr, list);
         if (homeDiff(nh)) resetConfirm(hr);
         finalize(hr, stamp); db.saveAtt(hr);
@@ -1468,7 +1468,7 @@ var Core = (function () {
         if (s15 === null || e15 === null || e15 <= s15) fail('時間不正確，結束時間要晚於開始時間');
         var r15 = findRow(db, me['員編'], d15) || newRow(me, d15, hol);
         if (r15['缺打卡原因']) fail('這天已經說明為「' + r15['缺打卡原因'] + '」，不能再補登在家調班');
-        var l15 = homeReports(r15), n15 = { ss: '', se: '', s: m2t(s15), e: m2t(e15), min: e15 - s15, note: req(p.note, '請填寫做了什麼'), unsched: true };
+        var l15 = homeReports(r15), n15 = { ss: '', se: '', s: m2t(s15), e: m2t(e15), min: e15 - s15, note: req(p.note, '請填寫工作簡述'), unsched: true };
         if (l15.some(function (x) { return t2m(x.s) < e15 && s15 < t2m(x.e); })) fail('這段時間和已回報的在家調班重疊了');
         l15.push(n15); setHomeReports(r15, l15);
         resetConfirm(r15); finalize(r15, stamp); db.saveAtt(r15);
@@ -2409,7 +2409,7 @@ var Demo = null;
         '<button class="btn sm" data-hd="' + i + '"' + (d.canReport ? '' : ' disabled') + '>' + (d.done ? '修改回報' : '回報完成') + '</button></div>';
     }).join('');
     return '<div class="card" style="border-left:4px solid #D53F8C"><b>🏠 今天在家調班' + (hm.duties.length > 1 ? '（' + hm.duties.length + ' 段）' : '') + '</b>' + rows +
-      '<div class="small muted" style="margin-top:8px">每段做完後按「回報完成」，填實際時間和做了什麼；手機也可以回報。沒有餐費。</div></div>';
+      '<div class="small muted" style="margin-top:8px">每段做完後按「回報完成」，填實際時間和工作簡述；手機也可以回報。沒有餐費。</div></div>';
   }
   function bindHome() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-hd]'), function (bt) {
@@ -2430,7 +2430,7 @@ var Demo = null;
         { key: 'start', type: 'time', label: '開始', req: true, def: hm.in || hm.start, show: function (v) { return v.mode === 'actual'; } },
         { key: 'end', type: 'time', label: '結束', req: true, def: hm.out || hm.end, show: function (v) { return v.mode === 'actual'; } },
         { key: 'reason', type: 'text', label: '原因（必填）', req: true, def: hm.reason || '', show: function (v) { return v.mode === 'actual'; } },
-        { key: 'note', type: 'text', label: '做了什麼（必填）', req: true, def: hm.content || '', placeholder: '例如：回覆 5 封報名信件' }
+        { key: 'note', type: 'text', label: '工作簡述（必填）', req: true, def: hm.content || '', placeholder: '例如：回覆 5 封報名信件' }
       ],
       validate: function (v) { return v.mode === 'actual' && v.end <= v.start ? '結束時間要晚於開始時間' : ''; }
     }).then(function (v) {
@@ -2647,7 +2647,7 @@ var Demo = null;
   function doHomeReport() {
     askForm({ title: '補登在家調班', message: '只能補登週末或國定假日。補登後由主管確認。',
       fields: [{ key: 'date', type: 'date', label: '日期', req: true }, { key: 'start', type: 'time', label: '開始時間', req: true }, { key: 'end', type: 'time', label: '結束時間', req: true },
-        { key: 'note', type: 'text', label: '做了什麼（必填）', req: true, placeholder: '例如：回覆客戶課程報名問題' }],
+        { key: 'note', type: 'text', label: '工作簡述（必填）', req: true, placeholder: '例如：回覆客戶課程報名問題' }],
       validate: function (v) { return v.end <= v.start ? '結束時間要晚於開始時間' : ''; }
     }).then(function (v) { if (!v) throw quietErr(); return api('homeReport', v); })
       .then(function () { toast('已補登，等待主管確認'); reboot(); }).catch(showErr);
