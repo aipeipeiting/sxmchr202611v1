@@ -2001,10 +2001,14 @@ var Demo = null;
   }
   function durText(m) { m = +m || 0; var h = Math.floor(m / 60), r = m % 60; return (h ? h + ' 小時' : '') + (r || !h ? (h ? ' ' : '') + r + ' 分' : ''); }
 
+  /* 完成畫面不顯示系統算出的時數 */
+  function noDur(t) {
+    return String(t || '').replace(/，實際 (?:\d+ 小時(?: \d+ 分)?|\d+ 分)/g, '').replace(/(\d\d:\d\d–\d\d:\d\d) (?:\d+ 小時(?: \d+ 分)?|\d+ 分)/g, '$1');
+  }
   function doneBox(res, title) {
     var html = '<div style="font-size:22px;font-weight:700;color:var(--ok);margin-bottom:8px">✅ 系統已標示完成</div>' +
       (res.time ? '<div class="today-line">' + esc(res.side || '') + '打卡時間：<b>' + esc(res.time) + '</b></div>' : '') +
-      (res.note ? '<div class="note" style="margin:10px 0">' + esc(res.note) + '</div>' : '') +
+      (res.note ? '<div class="note" style="margin:10px 0">' + esc(noDur(res.note)) + '</div>' : '') +
       (res.paper ? '<div class="note warn" style="margin:10px 0">📄 請確認已完成紙本申請（若未完成，請儘快申請）</div>' : '') +
       (res.needConfirm ? '<div class="small muted">此筆紀錄需由主管確認。</div>' : '') +
       '';
@@ -2449,7 +2453,7 @@ var Demo = null;
       if (!v) throw quietErr();
       return api('homeDone', { date: date, slot: hm.start + '-' + hm.end, mode: v.mode, start: v.start, end: v.end, reason: v.reason, note: v.note, device: S.mobile ? 'mobile' : 'desktop' });
     }).then(function (r) {
-      return alertBox('已回報', '<div class="note">' + esc(r.note || '') + '</div>' + (r.needConfirm ? '<div class="small muted">此筆需由主管確認。</div>' : ''));
+      return alertBox('已回報', '<div class="note">' + esc(noDur(r.note)) + '</div>' + (r.needConfirm ? '<div class="small muted">此筆需由主管確認。</div>' : ''));
     });
   }
 
