@@ -293,10 +293,10 @@ var Core = (function () {
   /* ---------- 規則：上班 ---------- */
   function evalIn(inMin, off, c, duty) {
     if (off) {
-      if (duty) {   // 假日調班：晚到不扣薪但要寫理由；早 30 分以上要選是不是特殊情況提早開始
+      if (duty) {   // 假日調班：晚到（不管幾分）或早到超過 30 分，要說明原因並送主管確認
         var dl = inMin - t2m(duty.start);
-        if (dl > 0) return { prompt: 'dutyLate', kind: 'duty', duty: duty, lateMin: dl };
-        if (-dl >= 30) return { prompt: 'dutyEarly', kind: 'duty', duty: duty, earlyMin: -dl };
+        if (dl > 0) return { prompt: 'dutyDiff', kind: 'duty', duty: duty, lateMin: dl };
+        if (-dl > 30) return { prompt: 'dutyDiff', kind: 'duty', duty: duty, earlyMin: -dl };
         return { prompt: 'none', kind: 'duty', duty: duty };
       }
       return { prompt: 'none', kind: 'holiday' };
@@ -326,10 +326,11 @@ var Core = (function () {
     }
     if (ev.kind === 'duty') {
       setDuty(row, '假日調班', ev.duty, inMin, c);
-      if (ev.prompt === 'dutyLate') { row['調班晚到分鐘'] = String(ev.lateMin); row['調班晚到原因'] = req(ans.reason, '請填寫晚到原因'); }
-      if (ev.prompt === 'dutyEarly') {
-        if (ans.choice === 'special') { row['調班提早開始'] = 'Y'; row['調班提早原因'] = req(ans.reason, '請填寫提早開始的原因'); r.confirm = true; }
-        else if (ans.choice !== 'early') fail('請選擇是特殊情況提早開始，還是只是提早到');
+      if (ev.prompt === 'dutyDiff') {
+        var why = req(ans.reason, '請說明原因');
+        if (ev.lateMin) { row['調班晚到分鐘'] = String(ev.lateMin); row['調班晚到原因'] = why; }
+        else { row['調班提早開始'] = 'Y'; row['調班提早原因'] = why; }
+        r.confirm = true;
       }
       return r;
     }
@@ -394,10 +395,12 @@ var Core = (function () {
       var ds0 = t2m(row['班別上班']), dm = Math.max(0, outMin - Math.max(inMin, ds0 === null ? inMin : ds0));
       if (row['班別'] === '在家調班') return { prompt: 'none', dutyMin: dm };
       if (ds0 === null) return { prompt: 'dutyOut', dutyMin: dm, meal: c.mealHoliday, mealType: '假日未排班', slot: '', unscheduled: true, mealOk: false };
+      // 時數：早到 30 分內從排定開始算；晚走 30 分內算到排定結束；其他照實際打卡時間
       var de0 = t2m(row['班別下班']), from0 = row['調班提早開始'] === 'Y' ? inMin : Math.max(inMin, ds0), ex = outMin - de0;
-      return { prompt: 'dutyOut', dutyMin: Math.max(0, outMin - from0), stayMin: Math.max(0, de0 - from0), meal: c.mealHoliday, mealType: '假日調班',
+      var to0 = ex > 0 && ex <= 30 ? de0 : outMin;
+      return { prompt: 'dutyOut', dutyMin: Math.max(0, to0 - from0), meal: c.mealHoliday, mealType: '假日調班',
         slot: row['班別上班'] + '–' + row['班別下班'], start: row['班別上班'], end: row['班別下班'],
-        endKind: ex >= 30 ? 'late' : -ex >= 30 ? 'early' : '', endDiff: Math.abs(ex), mealOk: mealEligible(row['班別上班'], row['班別下班']) };
+        endKind: ex > 30 ? 'late' : ex < 0 ? 'early' : '', endDiff: Math.abs(ex), mealOk: mealEligible(row['班別上班'], row['班別下班']) };
     }
     if (row['班別'] === '假日') {
       var w = outMin - inMin;
@@ -421,15 +424,9 @@ var Core = (function () {
     var ch = ans.choice;
     if (ev.prompt === 'dutyOut') {
       row['下班狀態'] = '假日調班'; row['調班分鐘'] = String(ev.dutyMin); row['調班結束'] = ''; row['調班結束原因'] = '';
-      if (ev.endKind === 'late') {
-        if (ans.endChoice === 'extend') { row['調班結束'] = '工作需要延長'; row['調班結束原因'] = req(ans.endReason, '請填寫延長的原因'); r.confirm = true; }
-        else if (ans.endChoice === 'stay') { row['調班結束'] = '個人因素留下'; row['調班分鐘'] = String(ev.stayMin); }
-        else fail('請選擇是工作需要延長，還是個人因素留下');
-      }
-      if (ev.endKind === 'early') {
-        if (ans.endChoice === 'done') row['調班結束'] = '工作提早完成';
-        else if (ans.endChoice === 'personal') { row['調班結束'] = '個人因素提早離開'; row['調班結束原因'] = req(ans.endReason, '請填寫提早離開的原因'); }
-        else fail('請選擇是工作提早完成，還是個人因素提早離開');
+      if (ev.endKind) {
+        row['調班結束'] = (ev.endKind === 'late' ? '晚 ' : '提早 ') + ev.endDiff + ' 分結束';
+        row['調班結束原因'] = req(ans.endReason, '請說明原因'); r.confirm = true;
       }
       if (ans.meal) {
         row['餐費'] = String(ev.meal); row['餐費類型'] = ev.mealType; r.paper = true;
@@ -529,7 +526,7 @@ var Core = (function () {
   }
   function homeMin(row) { return homeReports(row).reduce(function (t, h) { return t + h.min; }, 0); }
   function needConfirm(row) {
-    return row['班別'] === '特殊班' || homeNeed(row) || row['調班提早開始'] === 'Y' || row['調班結束'] === '工作需要延長' || row['餐費需確認'] === 'Y' || (row['班別'] === '假日調班' && !row['班別上班']) || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
+    return row['班別'] === '特殊班' || homeNeed(row) || (row['班別'] === '假日調班' && !!row['班別上班'] && (!!row['調班晚到分鐘'] || row['調班提早開始'] === 'Y' || !!row['調班結束'])) || row['餐費需確認'] === 'Y' || (row['班別'] === '假日調班' && !row['班別上班']) || !!row['上班遠端原因'] || !!row['下班遠端原因'] || !!row['補登'] || !!row['缺打卡原因'] || !!row['主管修正'];
   }
   function markConfirm(row) {
     if (needConfirm(row)) { if (row['需確認'] !== 'Y' || row['確認狀態'] !== '已確認') { row['需確認'] = 'Y'; row['確認狀態'] = '待確認'; row['確認人'] = ''; row['確認時間'] = ''; } }
@@ -554,7 +551,7 @@ var Core = (function () {
     } else if (row['班別'] === '假日調班') {
       p.push(row['班別'] + ' ' + row['班別上班'] + '–' + row['班別下班'] + (row['調班分鐘'] ? '，實際 ' + durText(num(row['調班分鐘'])) : ''));
       if (row['調班晚到分鐘']) p.push('晚到 ' + row['調班晚到分鐘'] + ' 分（' + row['調班晚到原因'] + '）');
-      if (row['調班提早開始'] === 'Y') p.push('特殊情況提早開始（' + row['調班提早原因'] + '）');
+      if (row['調班提早開始'] === 'Y') p.push('提早 ' + (t2m(row['班別上班']) - t2m(row['上班時間'])) + ' 分開始（' + row['調班提早原因'] + '）');
       if (row['調班結束']) p.push(row['調班結束'] + (row['調班結束原因'] ? '（' + row['調班結束原因'] + '）' : ''));
     }
     homeReports(row).forEach(function (h) { p.push(homeText(h)); });
@@ -1896,19 +1893,10 @@ var Demo = null;
       { key: 'adjReason', type: 'select', label: '特殊班原因', options: L().adjustReasons, show: function (v) { return v.choice === 'adjust'; }, req: true },
       { key: 'adjNote', type: 'text', label: function (v) { return v.adjReason === '其他' ? '請說明（必填）' : '補充說明（選填）'; }, show: function (v) { return v.choice === 'adjust'; }, req: function (v) { return v.adjReason === '其他'; } }
     ];
-    if (ev.prompt === 'dutyLate') {
+    if (ev.prompt === 'dutyDiff') {
       return askForm({
-        title: '假日調班上班', message: '排定 ' + esc(ev.duty.start) + ' 開始，打卡時間 <b>' + timeStr + '</b>。',
-        fields: [{ key: 'reason', type: 'text', label: '晚到原因（必填）', req: true }]
-      });
-    }
-    if (ev.prompt === 'dutyEarly') {
-      return askForm({
-        title: '假日調班上班', message: '排定 ' + esc(ev.duty.start) + ' 開始，打卡時間 <b>' + timeStr + '</b>。',
-        fields: [
-          { key: 'choice', type: 'radio', req: true, options: [{ v: 'special', t: '特殊情況提早開始', sub: '需主管確認' }, { v: 'early', t: '只是提早到' }] },
-          { key: 'reason', type: 'text', label: '原因（必填）', req: true, show: function (v) { return v.choice === 'special'; } }
-        ]
+        title: '假日調班上班', message: '排定 ' + esc(ev.duty.start) + ' 開始，打卡時間 <b>' + timeStr + '</b>。<br>您的出勤和表定不同，請說明原因。',
+        fields: [{ key: 'reason', type: 'text', label: '原因（必填）', req: true }]
       });
     }
     if (ev.prompt === 'early') {
@@ -1987,14 +1975,9 @@ var Demo = null;
     if (ev.prompt === 'dutyOut') {
       return askForm({
         title: '假日調班下班', okText: '確認下班',
-        message: (ev.unscheduled ? '今天沒有排班，需主管確認。打卡時間 <b>' : '排定 ' + esc(ev.slot) + '，打卡時間 <b>') + timeStr + '</b>。' + extra,
-        fields: (ev.endKind === 'late' ? [
-          { key: 'endChoice', type: 'radio', req: true, options: [{ v: 'extend', t: '因工作需要延長', sub: '需主管確認' }, { v: 'stay', t: '個人因素留下' }] },
-          { key: 'endReason', type: 'text', label: '原因（必填）', req: true, show: function (v) { return v.endChoice === 'extend'; } }
-        ] : ev.endKind === 'early' ? [
-          { key: 'endChoice', type: 'radio', req: true, options: [{ v: 'done', t: '工作提早完成' }, { v: 'personal', t: '個人因素提早離開' }] },
-          { key: 'endReason', type: 'text', label: '原因（必填）', req: true, show: function (v) { return v.endChoice === 'personal'; } }
-        ] : []).concat([{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需交紙本' + (ev.mealOk ? '' : '；此班別的餐費申請，需主管確認') + '）' }])
+        message: (ev.unscheduled ? '今天沒有排班，需主管確認。打卡時間 <b>' : '排定 ' + esc(ev.slot) + '，打卡時間 <b>') + timeStr + '</b>。' +
+          (ev.endKind ? '<br>您的出勤和表定不同，請說明原因。' : '') + extra,
+        fields: (ev.endKind ? [{ key: 'endReason', type: 'text', label: '原因（必填）', req: true }] : []).concat([{ key: 'meal', type: 'check', label: '申請餐費 ' + ev.meal + ' 元（需交紙本' + (ev.mealOk ? '' : '；此班別的餐費申請，需主管確認') + '）' }])
       });
     }
     return Promise.resolve({});
