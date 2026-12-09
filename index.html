@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2026-12-09 11:07';
+var APP_VERSION = '2026-12-09 13:53';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -1368,7 +1368,7 @@ var Core = (function () {
         needView(u);
         if (action === 'reviewPaper') needMgr(u);
         var keys = p.keys || [], st12 = p.status, n12 = 0, done12 = [], pm12 = paperMap(db);
-        if (action === 'setPaper') { if (['已核准', '不核准', '待核准', P_OK, P_NO, P_PEND].indexOf(st12) < 0) fail('狀態不正確'); st12 = normPaper(st12); }
+        if (action === 'setPaper') { if (['已核准', '待核准', P_OK, P_PEND].indexOf(st12) < 0) fail('狀態不正確'); st12 = normPaper(st12); }
         if (!db.savePaper) fail('無法儲存');
         var byId = {}; db.att().forEach(function (r) { byId[r['紀錄ID']] = r; });
         keys.forEach(function (k) {
@@ -2905,7 +2905,6 @@ var Demo = null;
         var acts = '';
         if (x.canSet) {
           if (x.status !== '已簽准') acts += '<button class="btn sm" data-k="' + esc(x.key) + '" data-s="已簽准">已收到簽准</button> ';
-          if (x.status !== '未簽准') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="未簽准">主管未准</button> ';
           if (x.status !== '待交紙本') acts += '<button class="btn ghost sm" data-k="' + esc(x.key) + '" data-s="待交紙本">改回待交</button> ';
         } else acts = '<span class="small muted">' + (x.locked ? '已月結' : x.own ? '自己的項目' : '主管已處理') + '</span>';
         if (x.needReview && isMgr()) acts += '<button class="btn sm" style="background:#2C5282" data-rv="' + esc(x.key) + '">覆核無誤</button>';
