@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2026-12-09 02:02';
+var APP_VERSION = '2026-12-09 11:07';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -2414,7 +2414,7 @@ var Demo = null;
     var rows = hm.duties.map(function (d, i) {
       var st = d.done ? '已回報 ' + esc(d.in) + '–' + esc(d.out) + (d.content ? '：' + esc(d.content) : '') : d.canReport ? '完成後請回報' : esc(d.start) + ' 開始';
       return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px"><b>' + esc(d.start + '–' + d.end) + '</b>' +
-        '<span class="muted small">' + st + (d.note ? '　' + esc(d.note) : '') + '</span><span class="sp" style="flex:1"></span>' +
+        '<span class="muted small">' + st + (d.note && !d.done ? '　' + esc(d.note) : '') + '</span><span class="sp" style="flex:1"></span>' +
         '<button class="btn sm" data-hd="' + i + '"' + (d.canReport ? '' : ' disabled') + '>' + (d.done ? '修改回報' : '回報完成') + '</button></div>';
     }).join('');
     return '<div class="card" style="border-left:4px solid #D53F8C"><b>🏠 今天在家調班' + (hm.duties.length > 1 ? '（' + hm.duties.length + ' 段）' : '') + '</b>' + rows +
