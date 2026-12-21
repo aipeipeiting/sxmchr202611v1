@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2026-12-21 11:08';
+var APP_VERSION = '2026-12-21 11:14';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -2274,6 +2274,7 @@ var Demo = null;
     it.push({ k: 'records', t: '我的紀錄', ic: '📅' });
     it.push({ k: 'stats', t: '本月統計', ic: '📊' });
     it.push({ k: 'todo', t: '待處理', ic: '📝', badge: myTodoCount() });
+    it.push({ k: 'apply', t: '補申請', ic: '📮' });
     it.push({ k: 'clog', t: '確認紀錄', ic: '🗂️' });
     if (isView()) {
       it.push({ grp: '管理' });
@@ -2321,7 +2322,7 @@ var Demo = null;
   function markNav() {
     Array.prototype.forEach.call($app.querySelectorAll('[data-k]'), function (a) {
       var k = a.getAttribute('data-k');
-      var on = k === S.page || (k === 'manage' && ['manage', 'board', 'confirm', 'sched', 'clog', 'accounts', 'password'].indexOf(S.page) >= 0);
+      var on = k === S.page || (k === 'todo' && S.page === 'apply' && S.mobile) || (k === 'manage' && ['manage', 'board', 'confirm', 'sched', 'clog', 'accounts', 'password'].indexOf(S.page) >= 0);
       a.classList.toggle('on', on);
     });
   }
@@ -2341,7 +2342,7 @@ var Demo = null;
   function renderPage() {
     if (!S.boot) return;
     var p = S.page;
-    var fn = { home: S.mobile ? pgToday : pgPunch, records: pgRecords, stats: pgStats, todo: pgTodo, clog: pgClog, board: pgBoard, confirm: pgConfirm, manage: pgManage,
+    var fn = { home: S.mobile ? pgToday : pgPunch, records: pgRecords, stats: pgStats, todo: pgTodo, apply: pgApply, clog: pgClog, board: pgBoard, confirm: pgConfirm, manage: pgManage,
       matrix: pgMatrix, summary: pgSummary, paper: pgPaper, sched: pgSched, distance: pgDistance, export: pgExport, settings: pgSettings, accounts: pgAccounts,
       password: function () { renderChangePw(false); } }[p] || (S.mobile ? pgToday : pgPunch);
     fn();
@@ -2676,15 +2677,26 @@ var Demo = null;
       }).join('');
       setMain('<h1>待處理</h1><h2>缺打卡</h2>' + (b.pending.length ? pend + '<button class="btn" id="doP">現在處理</button>' : (pend || '<div class="note ok">沒有需要補填的日期 👍</div>')) +
         '<h2>被退回的紀錄</h2>' + (backHtml || '<div class="empty">沒有被退回的紀錄</div>') +
-        ((b.mealCand || []).length ? '<h2>補申請餐費</h2><div class="muted small" style="margin-bottom:8px">加班或假日調班時漏勾餐費，可以在這裡補申請，需主管確認，也要交紙本。</div><button class="btn ghost" id="mealReq">補申請餐費</button>' : '') +
-        '<h2>臨時在家處理公事</h2><div class="muted small" style="margin-bottom:8px">假日沒有排班、臨時在家處理公事，可以事後補登，需主管確認。</div><button class="btn ghost" id="homeRep">補登在家調班</button>' +
+        (S.mobile ? '<div style="margin-top:18px"><a href="#" id="toApply">📮 需要補申請餐費或在家調班？</a></div>' : '') +
         '<div class="hint">所有需要確認的紀錄，可以到「確認紀錄」查看。</div>');
       var dp = document.getElementById('doP'); if (dp) dp.onclick = function () { handlePending().then(function () { renderShell(); markNav(); renderPage(); }); };
       var ft = document.getElementById('fillToday'); if (ft) ft.onclick = function (e) { e.preventDefault(); doFillIn(b.today).then(reboot); };
-      var hr = document.getElementById('homeRep'); if (hr) hr.onclick = doHomeReport;
-      var mq = document.getElementById('mealReq'); if (mq) mq.onclick = doMealRequest;
+      var ta = document.getElementById('toApply'); if (ta) ta.onclick = function (e) { e.preventDefault(); go('apply'); };
       bindResubmit();
     }).catch(showErr);
+  }
+
+  /* ---------- 頁面：補申請 ---------- */
+  function pgApply() {
+    var mc = S.boot.mealCand || [];
+    setMain('<h1>補申請</h1>' +
+      '<h2>補申請餐費</h2><div class="muted small" style="margin-bottom:8px">加班或假日調班時漏勾餐費，可以在這裡補申請，需主管確認，也要交紙本。</div>' +
+      (mc.length ? '<button class="btn ghost" id="mealReq">補申請餐費</button>' : '<div class="empty">目前沒有可以補申請餐費的日子</div>') +
+      '<h2>補登在家調班</h2><div class="muted small" style="margin-bottom:8px">假日沒有排班、臨時在家處理公事，可以事後補登，需主管確認。</div><button class="btn ghost" id="homeRep">補登在家調班</button>' +
+      (S.mobile ? '<div style="margin-top:18px"><a href="#" id="backTodo">← 回待處理</a></div>' : ''));
+    var hr = document.getElementById('homeRep'); if (hr) hr.onclick = doHomeReport;
+    var mq = document.getElementById('mealReq'); if (mq) mq.onclick = doMealRequest;
+    var bt = document.getElementById('backTodo'); if (bt) bt.onclick = function (e) { e.preventDefault(); go('todo'); };
   }
   function doMealRequest() {
     var list = S.boot.mealCand || [];
