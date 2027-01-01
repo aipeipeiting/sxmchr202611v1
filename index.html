@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2027-01-01 17:11';
+var APP_VERSION = '2027-01-01 17:26';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -660,10 +660,7 @@ var Core = (function () {
       else p.push('在家加班 ' + ho.map(function (h) { return h.s + '–' + h.e; }).join('、'));
     }
     if (os === '個人留辦') p.push('個人留辦');
-    ['上班', '下班'].forEach(function (sd) {
-      var rr = row[sd + '遠端原因'];
-      if (rr && !(sd === '下班' && row['上班遠端原因'] && cut(row['上班遠端原因']) === cut(rr))) p.push('遠端打卡（' + cut(rr) + '）');
-    });
+    // 遠端打卡不列入簡短說明（主管確認頁仍看得到完整內容）
     if (row['下班時間'] && !row['上班時間'] && !row['缺打卡原因']) p.push('缺上班卡');
     if (row['補登'] && row['補登'] !== '在家調班') p.push(row['補登'] + '補登');
     if (row['確認狀態'] === '退回') p.push('主管退回' + (row['確認備註'] ? '：' + row['確認備註'] : ''));
