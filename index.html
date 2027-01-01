@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2027-01-01 16:12';
+var APP_VERSION = '2027-01-01 16:22';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -905,6 +905,17 @@ var Core = (function () {
   /* ---------- 定位分析 ---------- */
   function median(a) { if (!a.length) return null; var b = a.slice().sort(function (x, y) { return x - y; }), m = Math.floor(b.length / 2); return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
   function pctl(a, q) { if (!a.length) return null; var b = a.slice().sort(function (x, y) { return x - y; }); return b[Math.min(b.length - 1, Math.floor(q * b.length))]; }
+  /* 特殊事項：每筆一行、加編號，最後一行是合計 */
+  function dl(ds) { return ds.slice(5).replace('-', '/') + '（' + wk(ds) + '）'; }
+  function specialText(hd, ho) {
+    function block(title, list) {
+      if (!list.length) return '';
+      list.sort(function (a, b) { return a.k < b.k ? -1 : 1; });
+      var tot = list.reduce(function (t, x) { return t + x.min; }, 0);
+      return title + '\n' + list.map(function (x, i) { return (i + 1) + '. ' + x.t; }).join('\n') + '\n' + title + '合計：' + durText(tot);
+    }
+    return [block('在家調班', hd), block('在家加班', ho)].filter(Boolean).join('\n\n');
+  }
   function ceil10(x) { return Math.ceil(x / 10) * 10; }
 
   /* ---------- 好讀的詳細資料 ---------- */
@@ -1743,7 +1754,7 @@ var Core = (function () {
   function exportData(db, ym, clock, c, hol) {
     var sheets = [], pm = paperMap(db);
     activeEmps(db).filter(mustPunch).forEach(function (e) {
-      var rows = monthRows(db, e['員編'], ym), byD = {}, special = [];
+      var rows = monthRows(db, e['員編'], ym), byD = {}, hd = [], ho = [];
       rows.forEach(function (r) { byD[normDate(r['日期'])] = r; });
       var pend = pendingMissing(db, e, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym; });
       var pendSet = {}; pend.forEach(function (x) { pendSet[x.date] = x.type; });
@@ -1767,17 +1778,18 @@ var Core = (function () {
           if (tags.length) note += '（' + tags.join('、') + '）';
           ln.late = rowLate(r); ln.early = rowEarly(r);
           if (r['班別'] === '假日調班') ln.dutyH = Math.round(num(r['調班分鐘']) / 6) / 10;
-          homeOts(r).forEach(function (h) { special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） ' + homeOtText(h)); });
+          homeOts(r).forEach(function (h) { ho.push({ k: ds + h.s, min: h.min, t: dl(ds) + h.s + '–' + h.e + '，' + durText(h.min) + '（' + h.way + '）' + (h.note ? '；' + h.note : '') }); });
           homeReports(r).forEach(function (h) {
-            special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） ' + (h.unsched ? '在家調班（未排班）' + h.s + '–' + h.e + '（' : '在家調班 ' + h.ss + '–' + h.se + '（實際 ' + h.s + '–' + h.e + '，') +
-              durText(h.min) + (h.note ? '；' + h.note : '') + (h.reason ? '；時間調整原因：' + h.reason : '') + '）');
+            var same = !h.unsched && h.ss === h.s && h.se === h.e;
+            hd.push({ k: ds + h.s, min: h.min, t: dl(ds) + (h.unsched ? '（未排班）' + h.s + '–' + h.e : same ? h.s + '–' + h.e : '排定 ' + h.ss + '–' + h.se + '，實際 ' + h.s + '–' + h.e) +
+              '，' + durText(h.min) + (h.note ? '；' + h.note : '') + (h.reason ? '；調整原因：' + h.reason : '') });
           });
         }
         if (!r && hol[ds] && dow(ds) !== 0 && dow(ds) !== 6) note = hol[ds];
         if (pendSet[ds] === 'noRecord') note = '未打卡（尚未說明）';
         pend.filter(function (x) { return x.date === ds && x.type === 'homeDuty'; }).forEach(function (hx) {
           note = (note ? note + '；' : '') + '在家調班 ' + hx.start + '–' + hx.end + '（未回報）';
-          special.push(ds.slice(5).replace('-', '/') + '（' + wk(ds) + '） 在家調班 ' + hx.start + '–' + hx.end + '（未回報，不計時數）');
+          hd.push({ k: ds + hx.start, min: 0, t: dl(ds) + hx.start + '–' + hx.end + '（未回報，不計時數）' });
         });
         ln.note = note;
         ln.out = r ? (r['下班時間'] ? r['下班時間'] + (r['下班跨日'] === 'Y' ? '(+1)' : '') : (r['上班時間'] && ds < clock.date ? '缺' : '')) : '';
@@ -1786,7 +1798,7 @@ var Core = (function () {
       });
       var hire = normDate(e['到職日']);
       sheets.push({ name: e['姓名'], id: e['員編'], title: e['姓名'] + (hire ? ' (' + rocDate(hire) + '到職)' : ''), month: rocMonth(ym),
-        lines: lines, stats: statsOf(rows, pend, pm), special: special.join('；') });
+        lines: lines, stats: statsOf(rows, pend, pm), special: specialText(hd, ho) });
     });
     return { ym: ym, month: rocMonth(ym), sheets: sheets };
   }
