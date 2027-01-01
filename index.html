@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2027-01-01 16:22';
+var APP_VERSION = '2027-01-01 17:11';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -619,6 +619,56 @@ var Core = (function () {
     if (row['主管修正']) p.push('主管修正（' + row['主管修正'] + '）');
     return p.join('；');
   }
+  /* 簡短說明：匯出與清單用（數字欄已有的資訊不重複；已確認不標示） */
+  function shortNote(row, ref) {
+    var p = [], cut = function (t) { return String(t || '').split('：')[0]; };
+    if (row['缺打卡原因']) {
+      var k = row['缺打卡原因'], n = row['缺打卡說明'] || '';
+      if (k === '全天公出') p.push('全天公出' + (n ? '（' + n + '）' : ''));
+      else if (k === '出差') p.push('出差' + (n ? '（' + n + '）' : ''));
+      else if (k === '請假') p.push(row['全日假別'] || '請假');
+      else if (k === '調休') p.push('全天調休');
+      else p.push('未打卡：' + n);
+    }
+    if (row['班別'] === '假日' && row['上班時間']) p.push('假日出勤（未排班）');
+    if (row['班別'] === '假日調班') {
+      p.push(row['班別上班'] ? '假日調班 ' + row['班別上班'] + '–' + row['班別下班'] : '假日調班（未排班）');
+      if (row['調班晚到分鐘']) p.push('晚到（' + row['調班晚到原因'] + '）');
+      if (row['調班提早開始'] === 'Y') p.push('提早開始（' + row['調班提早原因'] + '）');
+      if (row['調班結束']) p.push(row['調班結束'] + (row['調班結束原因'] ? '（' + row['調班結束原因'] + '）' : ''));
+    }
+    var hr = homeReports(row);
+    if (hr.length) {
+      if (ref && ref.hd) p.push('在家調班（見特殊事項 ' + ref.hd + '）');
+      else p.push('在家調班 ' + hr.map(function (h) { return h.s + '–' + h.e; }).join('、'));
+    }
+    if (row['班別'] === '特殊班') p.push('特殊班 ' + row['班別上班'] + '–' + row['班別下班'] + '（' + cut(row['特殊班原因']) + '）');
+    var st = row['上班狀態'];
+    if (st === '上午請假') p.push(row['上班假別'] + ' 09:30–' + row['上班請假迄']);
+    if (st === '上午調休') p.push('調休 09:30–' + row['上班請假迄']);
+    if (row['遲到分鐘']) p.push('遲到（' + (row['遲到類別'] === '寬限' ? '寬限' : '扣薪') + '）');
+    var os = row['下班狀態'], end = row['班別下班'] || '18:30';
+    if (os === '下午請假') p.push(row['下班假別'] + ' ' + row['下班請假起'] + '–' + end);
+    if (os === '下午調休') p.push('調休 ' + row['下班請假起'] + '–' + end);
+    if (os === '早退') p.push('早退（' + row['提早離開原因'] + '）');
+    if (os === '其他') p.push('提早離開（' + row['提早離開原因'] + '）');
+    if (os === '加班') p.push((row['加班補申請'] === 'Y' ? '事後補申請加班：' : '加班：') + (row['加班原因'] || '') +
+      (row['系統加班分鐘'] ? '（系統計算' + row['系統加班分鐘'] + '分，本人修正）' : ''));
+    var ho = homeOts(row);
+    if (ho.length) {
+      if (ref && ref.ho) p.push('在家加班（見特殊事項 在家加班 ' + ref.ho + '）');
+      else p.push('在家加班 ' + ho.map(function (h) { return h.s + '–' + h.e; }).join('、'));
+    }
+    if (os === '個人留辦') p.push('個人留辦');
+    ['上班', '下班'].forEach(function (sd) {
+      var rr = row[sd + '遠端原因'];
+      if (rr && !(sd === '下班' && row['上班遠端原因'] && cut(row['上班遠端原因']) === cut(rr))) p.push('遠端打卡（' + cut(rr) + '）');
+    });
+    if (row['下班時間'] && !row['上班時間'] && !row['缺打卡原因']) p.push('缺上班卡');
+    if (row['補登'] && row['補登'] !== '在家調班') p.push(row['補登'] + '補登');
+    if (row['確認狀態'] === '退回') p.push('主管退回' + (row['確認備註'] ? '：' + row['確認備註'] : ''));
+    return p.join('；');
+  }
   function needsPaper(r) {
     return /請假|調休/.test(String(r['上班狀態']) + String(r['下班狀態'])) || r['下班狀態'] === '加班' || homeOts(r).length > 0 || r['缺打卡原因'] === '請假' || r['缺打卡原因'] === '調休' || num(r['餐費']) > 0;
   }
@@ -855,7 +905,7 @@ var Core = (function () {
       in: r['上班時間'], out: r['下班時間'] ? r['下班時間'] + (r['下班跨日'] === 'Y' ? '(+1)' : '') : '',
       inDist: r['上班距離'], outDist: r['下班距離'], inStatus: r['上班狀態'], outStatus: r['下班狀態'],
       late: rowLate(r), early: rowEarly(r), ot: num(r['加班分鐘']), otWay: r['加班方式'] || '', leaveH: rowLeaveH(r), compH: rowCompH(r),
-      note: r['說明'] || buildNote(r), confirm: r['確認狀態'], confirmBy: r['確認人'], confirmAt: r['確認時間'], confirmNote: r['確認備註'],
+      note: r['說明'] || buildNote(r), noteShort: shortNote(r), confirm: r['確認狀態'], confirmBy: r['確認人'], confirmAt: r['確認時間'], confirmNote: r['確認備註'],
       reply: r['員工補充'], paper: r['紙本確認'], noIn: !!(r['下班時間'] && !r['上班時間'] && !r['缺打卡原因']),
       dutyMin: num(r['調班分鐘']), meal: num(r['餐費']), mealType: r['餐費類型'] || '', home: homeReports(r).map(homeText).concat(homeOts(r).map(homeOtText)) };
   }
@@ -1758,13 +1808,23 @@ var Core = (function () {
       rows.forEach(function (r) { byD[normDate(r['日期'])] = r; });
       var pend = pendingMissing(db, e, clock, c, hol).filter(function (x) { return x.date.slice(0, 7) === ym; });
       var pendSet = {}; pend.forEach(function (x) { pendSet[x.date] = x.type; });
+      var refs = {}, hk = [], okk = [];
+      monthDays(ym).forEach(function (ds) {
+        var r0 = byD[ds]; if (!r0) return;
+        homeReports(r0).forEach(function (h) { hk.push({ k: ds + h.s, ds: ds }); });
+        homeOts(r0).forEach(function (h) { okk.push({ k: ds + h.s, ds: ds }); });
+      });
+      pend.filter(function (x) { return x.type === 'homeDuty'; }).forEach(function (hx) { hk.push({ k: hx.date + hx.start, ds: hx.date, pend: true }); });
+      [[hk, 'hd'], [okk, 'ho']].forEach(function (pr) {
+        pr[0].sort(function (a, b) { return a.k < b.k ? -1 : 1; }).forEach(function (x, i) {
+          if (x.pend) return;
+          var o = refs[x.ds] = refs[x.ds] || {}; o[pr[1]] = (o[pr[1]] ? o[pr[1]] + '、' : '') + (i + 1);
+        });
+      });
       var lines = monthDays(ym).map(function (ds) {
-        var r = byD[ds], note = r ? (r['說明'] || buildNote(r)) : '';
+        var r = byD[ds], note = r ? shortNote(r, refs[ds]) : '';
         var ln = { d: +ds.slice(8), wk: wk(ds), off: isOff(ds, hol), late: 0, early: 0, ot: 0, otPay: 0, otComp: 0, leaveH: 0, compH: 0, dutyH: 0, meal: 0 };
-        if (r && r['需確認'] === 'Y') {
-          if (r['確認狀態'] === '已確認') note += '（' + r['確認人'] + '已確認）';
-          else if (r['確認狀態'] === '待確認') note += '（待主管確認）';
-        }
+        if (r && r['需確認'] === 'Y' && r['確認狀態'] === '待確認') note += '（待主管確認）';
         if (r) {
           var tags = [];
           paperItems(r).forEach(function (it) {
@@ -1805,7 +1865,7 @@ var Core = (function () {
 
   return {
     handle: handle, cfg: cfg, evalIn: evalIn, evalOut: evalOut, applyIn: applyIn, applyOut: applyOut,
-    buildNote: buildNote, statsOf: statsOf, haversine: haversine, normDate: normDate, m2t: m2t, t2m: t2m,
+    buildNote: buildNote, shortNote: shortNote, statsOf: statsOf, haversine: haversine, normDate: normDate, m2t: m2t, t2m: t2m,
     dAdd: dAdd, wk: wk, rocDate: rocDate, rocMonth: rocMonth, monthDays: monthDays, morningLeaveHours: morningLeaveHours,
     ATT_COLS: ATT_COLS, ATT_VISIBLE: ATT_VISIBLE, LOC_COLS: LOC_COLS, SCHED_COLS: SCHED_COLS, PAPER_COLS: PAPER_COLS, paperItems: paperItems, normMd: normMd, readable: readable, normRole: normRole, ROLE_NAME: ROLE_NAME, LEAVE_TYPES: LEAVE_TYPES, ceil30: ceil30, hrs: hrs
   };
@@ -2662,7 +2722,7 @@ var Demo = null;
         body = list.map(function (d) {
           return '<div class="rec' + (d.off ? ' off' : '') + '"><div class="h"><span>' + d.date.slice(5).replace('-', '/') + '（' + d.wk + '）' + (d.holidayName ? ' <span class="tag gray">' + esc(d.holidayName) + '</span>' : '') + '</span>' + confirmTag(d.confirm) + '</div>' +
             '<div class="tm">' + (d.in || d.out ? (esc(d.in || '—') + ' → ' + esc(d.out || '—')) : '<span class="muted small">' + (d.off ? '休假日' : '無打卡') + '</span>') + '</div>' +
-            '<div>' + dayTags(d) + '</div>' + (d.note ? '<div class="ds">' + esc(d.note) + '</div>' : '') + '</div>';
+            '<div>' + dayTags(d) + '</div>' + (d.note ? '<div class="ds" title="' + esc(d.note) + '">' + esc(d.noteShort || d.note) + '</div>' : '') + '</div>';
         }).join('') || '<div class="empty">本月沒有紀錄</div>';
       } else {
         var canEdit = isMgr() && id && String(id) !== String(S.boot.user.id);
@@ -2670,7 +2730,7 @@ var Demo = null;
           r.days.map(function (d) {
             var locked = S.boot.lockDate && d.date <= S.boot.lockDate;
             return '<tr class="' + (d.off ? 'off' : '') + '"><td>' + d.date.slice(5).replace('-', '/') + '</td><td>' + d.wk + '</td><td>' + esc(d.in || '') + '</td><td>' + esc(d.out || '') + '</td>' +
-              '<td>' + dayTags(d) + (d.holidayName ? '<span class="tag gray">' + esc(d.holidayName) + '</span>' : '') + '</td><td class="small">' + esc(d.note || '') + '</td><td>' + confirmTag(d.confirm) + '</td>' +
+              '<td>' + dayTags(d) + (d.holidayName ? '<span class="tag gray">' + esc(d.holidayName) + '</span>' : '') + '</td><td class="small" title="' + esc(d.note || '') + '">' + esc(d.noteShort || d.note || '') + '</td><td>' + confirmTag(d.confirm) + '</td>' +
               (canEdit ? '<td style="white-space:nowrap">' + (d.future || locked ? '' : '<a href="#" data-ed="' + esc(d.date) + '">修正</a>') + '</td>' : '') + '</tr>';
           }).join('') + '</tbody></table></div>';
       }
