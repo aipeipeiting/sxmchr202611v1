@@ -183,7 +183,7 @@ input[type=checkbox],input[type=radio]{accent-color:#1F3A5F}
 var API_URL = 'https://script.google.com/macros/s/AKfycbyF56hjQPWYvro-YOZ5i1nxwS7-d50sqWxx1QhDddwiP_eIA_82DMKcprC4UyDkJJ8z-w/exec';
 </script>
 <script>
-var APP_VERSION = '2027-01-01 16:09';
+var APP_VERSION = '2027-01-01 16:12';
 /* ===== SXMC 小夥伴：打卡規則核心（後端與示範模式共用） ===== */
 var Core = (function () {
   'use strict';
@@ -743,8 +743,8 @@ var Core = (function () {
   function paperMap(db) { var m = {}; (db.paperRows ? db.paperRows() : []).forEach(function (r) { m[r['紀錄ID'] + ':' + r['項目']] = r; }); return m; }
   function paperItems(r) {
     var out = [];
-    function add(key, kind, label, qty, unit, way) { out.push({ key: key, kind: kind, label: label, qty: qty, unit: unit, way: way || '' }); }
-    if (r['下班狀態'] === '加班' && num(r['加班分鐘']) > 0) add('ot', '加班', '加班 ' + num(r['加班分鐘']) + ' 分' + (r['加班方式'] ? '（' + r['加班方式'] + '）' : ''), num(r['加班分鐘']), '分', r['加班方式']);
+    function add(key, kind, label, qty, unit, way, sig) { out.push({ key: key, kind: kind, label: label, qty: qty, unit: unit, way: way || '', sig: sig }); }
+    if (r['下班狀態'] === '加班' && num(r['加班分鐘']) > 0) add('ot', '加班', '加班 ' + num(r['加班分鐘']) + ' 分' + (r['加班方式'] ? '（' + r['加班方式'] + '）' : ''), num(r['加班分鐘']), '分', r['加班方式'], '加班 ' + num(r['加班分鐘']) + ' 分');
     homeOts(r).forEach(function (h) { add('hot' + h.s.replace(':', ''), '加班', '在家加班 ' + h.s + '–' + h.e + ' ' + h.min + ' 分（' + h.way + '）', h.min, '分', h.way); });
     if (r['上班狀態'] === '上午請假') add('am', '請假', '上午請假（' + r['上班假別'] + '）' + num(r['上班請假時數']) + ' 小時', num(r['上班請假時數']), '小時');
     if (r['上班狀態'] === '上午調休') add('am', '調休', '上午調休 ' + num(r['上班請假時數']) + ' 小時', num(r['上班請假時數']), '小時');
@@ -753,7 +753,7 @@ var Core = (function () {
     if (r['缺打卡原因'] === '請假') add('day', '請假', '全天請假（' + r['全日假別'] + '）' + num(r['全日時數']) + ' 小時', num(r['全日時數']), '小時');
     if (r['缺打卡原因'] === '調休') add('day', '調休', '全天調休 ' + num(r['全日時數']) + ' 小時', num(r['全日時數']), '小時');
     if (num(r['餐費']) > 0) add('meal', '餐費', '餐費 ' + num(r['餐費']) + ' 元（' + r['餐費類型'] + '）', num(r['餐費']), '元');
-    out.forEach(function (x) { x.sig = x.label; });
+    out.forEach(function (x) { if (!x.sig) x.sig = x.label; });   // 加班方式不算在簽核內容裡，事後補選不會讓已簽准變回待交
     return out;
   }
   function itemRec(pm, r, it) { var rec = pm[r['紀錄ID'] + ':' + it.key]; return rec && rec['簽核內容'] === it.sig ? rec : null; }
